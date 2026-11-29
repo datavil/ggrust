@@ -338,6 +338,177 @@ def test_private_directory_refuses_a_symlink(monkeypatch: pytest.MonkeyPatch) ->
         target.rmdir()
 
 
+def _bound_socket(path: Path) -> None:
+    holder = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    holder.bind(str(path))
+    holder.close()
+
+
+def _private_runtime(name: str) -> Path:
+    directory = Path(f"/tmp/ggr-t-{os.getpid()}-{name}")
+    directory.mkdir(mode=0o700, exist_ok=True)
+    directory.chmod(0o700)
+    return directory
+
+
+def _remove_tree(directory: Path) -> None:
+    for file in directory.iterdir():
+        file.unlink()
+    directory.rmdir()
+
+
+def test_runtime_directory_prefers_an_own_xdg_runtime_dir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    assert _viewer._runtime_directory() == tmp_path / "ggrust"
+    for unusable in ("", "relative/path", str(tmp_path / "missing")):
+        monkeypatch.setenv("XDG_RUNTIME_DIR", unusable)
+        assert _viewer._runtime_directory().name == f"ggrust-{os.getuid()}"
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(os, "getuid", lambda: os.geteuid() + 1)  # someone else's directory
+    assert _viewer._runtime_directory().name == f"ggrust-{os.geteuid() + 1}"
+
+
+def test_client_accepts_its_own_private_socket_and_reports_no_pane() -> None:
+    directory = _private_runtime("own")
+    try:
+        assert _viewer._check_socket(directory / "viewer.sock", private=True) is False
+        _bound_socket(directory / "viewer.sock")
+        assert _viewer._check_socket(directory / "viewer.sock", private=True) is True
+    finally:
+        _remove_tree(directory)
+
+
+def test_client_refuses_a_private_directory_open_to_others() -> None:
+    directory = _private_runtime("open")
+    try:
+        _bound_socket(directory / "viewer.sock")
+        directory.chmod(0o755)
+        with pytest.raises(_viewer.UnsafeSocketError, match=r"mode 0700.*mode 755"):
+            _viewer._check_socket(directory / "viewer.sock", private=True)
+    finally:
+        _remove_tree(directory)
+
+
+def test_client_refuses_a_foreign_directory_and_socket(monkeypatch: pytest.MonkeyPatch) -> None:
+    directory = _private_runtime("foreign")
+    try:
+        _bound_socket(directory / "viewer.sock")
+        monkeypatch.setattr(os, "getuid", lambda: os.geteuid() + 1)  # as if it were not ours
+        with pytest.raises(_viewer.UnsafeSocketError, match="not a directory of your own"):
+            _viewer._check_socket(directory / "viewer.sock", private=True)
+        socket_file = Path(_short_socket())  # /tmp is sticky: only the socket is checked
+        _bound_socket(socket_file)
+        try:
+            with pytest.raises(_viewer.UnsafeSocketError, match="not a socket of your own"):
+                _viewer._check_socket(socket_file, private=False)
+        finally:
+            socket_file.unlink()
+    finally:
+        _remove_tree(directory)
+
+
+def test_client_refuses_a_file_that_is_no_socket_and_a_shared_directory() -> None:
+    directory = _private_runtime("shared")
+    try:
+        (directory / "viewer.sock").write_text("not a socket")
+        with pytest.raises(_viewer.UnsafeSocketError, match="not a socket of your own"):
+            _viewer._check_socket(directory / "viewer.sock", private=True)
+        directory.chmod(0o777)  # writable by everyone and not sticky
+        with pytest.raises(_viewer.UnsafeSocketError, match="written by other users"):
+            _viewer._check_socket(directory / "viewer.sock", private=False)
+    finally:
+        directory.chmod(0o700)
+        _remove_tree(directory)
+
+
+def test_request_refuses_an_unsafe_socket_without_connecting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    directory = _private_runtime("request")
+    try:
+        _bound_socket(directory / "viewer.sock")
+        directory.chmod(0o750)
+        monkeypatch.delenv("GGRUST_VIEWER_SOCKET", raising=False)
+        monkeypatch.setattr(_viewer, "_runtime_directory", lambda: directory)
+
+        def connect(self: socket.socket, address: str) -> None:
+            raise AssertionError("connected to an unsafe socket")
+
+        monkeypatch.setattr(socket.socket, "connect", connect)
+        with pytest.raises(_viewer.UnsafeSocketError):
+            _viewer.request("control", ("state", None))
+    finally:
+        directory.chmod(0o700)
+        _remove_tree(directory)
+
+
+def test_paths_where_no_socket_can_be_mean_no_pane(tmp_path: Path) -> None:
+    (tmp_path / "file").write_text("")
+    assert _viewer._check_socket(tmp_path / "file" / "viewer.sock", private=False) is False
+    long_name = tmp_path / ("x" * 300) / "viewer.sock"
+    assert _viewer._check_socket(long_name, private=False) is False
+
+
+def test_request_refuses_a_socket_swapped_after_the_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    directory = _private_runtime("swap")
+    try:
+        _bound_socket(directory / "viewer.sock")
+        monkeypatch.setenv("GGRUST_VIEWER_SOCKET", str(directory / "viewer.sock"))
+
+        def connect_then_swap(self: socket.socket, address: str) -> None:
+            Path(address).unlink()  # the pane went away; someone else's socket is there now
+            _bound_socket(Path(address))
+
+        monkeypatch.setattr(socket.socket, "connect", connect_then_swap)
+        with pytest.raises(_viewer.UnsafeSocketError, match="changed while connecting"):
+            _viewer.request("control", ("state", None))
+    finally:
+        _remove_tree(directory)
+
+
+def test_plot_hook_reports_an_unsafe_socket_in_one_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ggrust import _pane_repl
+
+    def unsafe(kind: str, body: object) -> None:
+        raise _viewer.UnsafeSocketError("the socket is not yours")
+
+    monkeypatch.setattr(_pane_repl, "request", unsafe)
+    _pane_repl._report_plot(_plot())
+    assert "not sent to the pane: the socket is not yours" in capsys.readouterr().out
+
+
+def test_replies_only_unpickle_plots_and_plain_values() -> None:
+    import datetime
+
+    import polars as pl
+    from ggrust import theme_bw
+
+    class Payload:
+        def __reduce__(self) -> tuple[object, tuple[str]]:
+            return (os.system, ("echo unsafe",))
+
+    plot = _plot("kept") + theme_bw()
+    for value in (plot, {"size": (1.0, 2.0), "style": "dark"}, pl.DataFrame({"x": [1]})):
+        reply = _viewer._load_reply(pickle.dumps(_viewer.Reply(1, 1, None, value)))
+        assert reply is not None and reply.error is None
+        assert type(reply.value) is type(value)
+    dated = _viewer.Reply(value=[datetime.date(2020, 1, 1)])
+    assert _viewer._load_reply(pickle.dumps(dated)) == dated
+    refused = _viewer._load_reply(pickle.dumps(_viewer.Reply(value=Payload())))
+    assert refused is not None and refused.value is None
+    assert refused.error is not None and "system, which the REPL does not take" in refused.error
+    refused = _viewer._load_reply(pickle.dumps(_viewer.Reply(value=_viewer._Viewer)))
+    assert refused is not None and "ggrust._viewer._Viewer" in (refused.error or "")
+    assert _viewer._load_reply(b"junk") is None
+    assert _viewer._load_reply(pickle.dumps(("not", "a reply"))) is None
+
+
 # --- pty tests ------------------------------------------------------------------------------
 
 
@@ -475,7 +646,8 @@ def test_default_socket_lives_in_a_private_directory(
     temporary = Path(f"/tmp/ggr-t-{os.getpid()}-tmpdir")
     temporary.mkdir(exist_ok=True)
     try:
-        pane = pane_factory(None, environment={"TMPDIR": str(temporary)})
+        environment = {"TMPDIR": str(temporary), "XDG_RUNTIME_DIR": ""}
+        pane = pane_factory(None, environment=environment)
         directory = temporary / f"ggrust-{os.getuid()}"
         assert stat.S_IMODE(directory.stat().st_mode) == 0o700
         assert stat.S_IMODE((directory / "viewer.sock").stat().st_mode) == 0o600

@@ -16,14 +16,17 @@ and the viewer on the right.
 Plots that set no flavor of their own get ``flavor_high_contrast_dark()`` (or the
 light one, after asking the terminal for its background) and ``flavor_transparent()``,
 so they sit on the terminal's background. Messages travel pickled over a socket only
-the user can open (in a 0700 directory of the user's own). Does not: work without
-Kitty graphics, or handle tmux. Not part of the public API: a prototype on its own branch.
+the user can open (in a 0700 directory of the user's own); the client checks the
+directory and socket are the user's before it connects, and reads replies with a
+restricted unpickler. Does not: work without Kitty graphics, or handle tmux.
+Not part of the public API: a prototype on its own branch.
 """
 
 from __future__ import annotations
 
 import codecs
 import contextlib
+import errno
 import fcntl
 import io
 import os
@@ -95,6 +98,14 @@ class MessageError(ValueError):
     """A message on the pane's socket is not usable: too big, too slow, cut short or junk."""
 
 
+class UnsafeSocketError(PaneError):
+    """The pane's socket, or the directory it is in, is not safely the user's own.
+
+    Raised by the client before it connects, so a socket another user planted is
+    never talked to.
+    """
+
+
 MessageKind = Literal["plot", "table", "text", "control"]
 
 
@@ -121,7 +132,19 @@ class Reply:
 
 
 def _runtime_directory() -> Path:
-    """Return the user's private ggrust directory in the temp directory (not created here)."""
+    """Return the user's private ggrust directory (not created here).
+
+    ``$XDG_RUNTIME_DIR/ggrust`` when that variable names an absolute directory of the
+    user's own (Linux), else ``ggrust-<uid>`` in the temp directory.
+    """
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if runtime and os.path.isabs(runtime):
+        try:
+            info = os.stat(runtime)
+        except OSError:
+            info = None
+        if info is not None and stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid():
+            return Path(runtime) / "ggrust"
     return Path(tempfile.gettempdir()) / f"ggrust-{os.getuid()}"
 
 
@@ -159,6 +182,169 @@ def socket_path() -> Path:
     if override:
         return Path(override)
     return _runtime_directory() / "viewer.sock"
+
+
+def _check_socket(path: Path, *, private: bool) -> bool:
+    """Check that ``path`` is safely the user's own pane socket before connecting.
+
+    The socket must be a socket owned by the user. Its directory must be owned by the
+    user with mode 0700 when ``private`` (the default runtime directory); a directory
+    picked with ``GGRUST_VIEWER_SOCKET`` must be the user's and not writable by others,
+    or sticky (like ``/tmp``), so nobody else can swap the socket.
+
+    Parameters
+    ----------
+    path : Path
+        The socket path.
+    private : bool
+        Whether ``path`` is in the private runtime directory.
+
+    Returns
+    -------
+    bool
+        True when the socket is there and safe; False when there is no socket (no pane).
+
+    Raises
+    ------
+    UnsafeSocketError
+        When the socket or its directory belongs to someone else or is open to others.
+    """
+    directory = path.parent
+    try:
+        folder = directory.lstat() if private else directory.stat()
+        info = path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as error:
+        if error.errno == errno.ENAMETOOLONG:  # no socket can be there
+            return False
+        raise UnsafeSocketError(f"could not check the pane socket {path}: {error}") from error
+    uid = os.getuid()
+    if private:
+        if (
+            not stat.S_ISDIR(folder.st_mode)
+            or folder.st_uid != uid
+            or stat.S_IMODE(folder.st_mode) & 0o077
+        ):
+            raise UnsafeSocketError(
+                f"{directory} is not a directory of your own with mode 0700 "
+                f"(owner uid {folder.st_uid}, mode {stat.S_IMODE(folder.st_mode):o}); "
+                "remove it and start the pane again"
+            )
+    else:
+        own = folder.st_uid == uid and not folder.st_mode & 0o022
+        if not stat.S_ISDIR(folder.st_mode) or not (own or folder.st_mode & stat.S_ISVTX):
+            raise UnsafeSocketError(
+                f"{directory} can be written by other users, so the socket in it is "
+                "not safe; set GGRUST_VIEWER_SOCKET to a path in a directory of your own"
+            )
+    if not stat.S_ISSOCK(info.st_mode) or info.st_uid != uid:
+        raise UnsafeSocketError(
+            f"{path} is not a socket of your own (owner uid {info.st_uid}); "
+            "remove it and start the pane again"
+        )
+    return True
+
+
+def _check_same_socket(path: Path, before: os.stat_result) -> None:
+    """Check, after connecting, that ``path`` is still the socket ``_check_socket`` passed.
+
+    In a sticky shared directory another user could put a socket of their own at the
+    path between the check and the connect (after the user's pane removed its own);
+    then the file now there is theirs, or missing.
+
+    Raises
+    ------
+    UnsafeSocketError
+        When the socket file changed or went away after the check.
+    """
+    try:
+        after = path.lstat()
+    except OSError:
+        after = None
+    if after is None or (after.st_dev, after.st_ino, after.st_uid) != (
+        before.st_dev,
+        before.st_ino,
+        before.st_uid,
+    ):
+        raise UnsafeSocketError(
+            f"the pane socket {path} changed while connecting; start the pane again"
+        )
+
+
+# What a reply may hold, besides plain builtins and the spec classes of a plot (any
+# ``FeatureSpec`` subclass in ``ggrust.plot``): the ``Reply`` itself and the data of a
+# ``last`` plot (polars, numpy, datetime). Exact names only, never whole modules.
+_REPLY_GLOBALS = frozenset(
+    {
+        ("ggrust._viewer", "Reply"),
+        ("ggrust.plot.subplots", "SupPlotsLayoutSpec"),
+        ("polars.dataframe.frame", "DataFrame"),
+        ("polars.series.series", "Series"),
+        ("datetime", "date"),
+        ("datetime", "datetime"),
+        ("datetime", "time"),
+        ("datetime", "timedelta"),
+        ("datetime", "timezone"),
+        ("decimal", "Decimal"),
+        ("numpy", "dtype"),
+        ("numpy", "ndarray"),
+        ("numpy._core.numeric", "_frombuffer"),
+        ("numpy.core.numeric", "_frombuffer"),
+        ("numpy._core.multiarray", "_reconstruct"),
+        ("numpy.core.multiarray", "_reconstruct"),
+        ("numpy._core.multiarray", "scalar"),
+        ("numpy.core.multiarray", "scalar"),
+        ("builtins", "slice"),
+        ("builtins", "set"),
+        ("builtins", "frozenset"),
+        ("builtins", "bytearray"),
+        ("builtins", "complex"),
+        ("builtins", "range"),
+    }
+)
+
+
+class _RefusedGlobal(pickle.UnpicklingError):
+    """A reply names a global outside what ``_ReplyUnpickler`` allows."""
+
+    def __init__(self, module: str, name: str) -> None:
+        super().__init__(f"{module}.{name}")
+        self.qualified_name = f"{module}.{name}"
+
+
+class _ReplyUnpickler(pickle.Unpickler):
+    """Unpickle a pane reply, refusing every global it does not allow (see ``_REPLY_GLOBALS``)."""
+
+    def find_class(self, module: str, name: str) -> object:
+        if (module, name) in _REPLY_GLOBALS:
+            return super().find_class(module, name)
+        if module.startswith("ggrust.plot.") and "." not in name:
+            from ggrust.plot.core import FeatureSpec
+
+            found = super().find_class(module, name)
+            if isinstance(found, type) and issubclass(found, FeatureSpec):
+                return found
+        raise _RefusedGlobal(module, name)
+
+
+def _load_reply(answer: bytes) -> Reply | None:
+    """Unpickle a reply with ``_ReplyUnpickler``; None when it is junk or another version.
+
+    A ``last`` plot whose data needs a type outside the allowed set (pandas, say)
+    comes back as a ``Reply`` with an error instead of the plot.
+    """
+    try:
+        reply = _ReplyUnpickler(io.BytesIO(answer)).load()
+    except _RefusedGlobal as error:
+        return Reply(
+            error=f"the plot holds a {error.qualified_name}, which the REPL does not take "
+            "back from the pane (only plots with polars, numpy or plain Python values); "
+            "keep the plot in a variable to build on it"
+        )
+    except Exception:  # pickle raises many kinds; a pane of another version
+        return None
+    return reply if isinstance(reply, Reply) else None
 
 
 def _pane_size() -> tuple[int, int, int, int]:
@@ -1037,16 +1223,27 @@ def request(kind: MessageKind, body: object, timeout: float = _REPLY_TIMEOUT) ->
     Reply or None
         The pane's reply; None when no pane is listening, it went away, or it did not
         answer in time.
+
+    Raises
+    ------
+    UnsafeSocketError
+        When the socket or its directory is not safely the user's own (see
+        ``_check_socket``); nothing is sent then.
     """
     payload = pickle.dumps((_PROTOCOL, kind, body))
     if len(payload) > _MAX_PAYLOAD:
         return Reply(error=f"the message is {len(payload):,} bytes; the limit is {_MAX_PAYLOAD:,}")
+    path = socket_path()
+    if not _check_socket(path, private=not os.environ.get("GGRUST_VIEWER_SOCKET")):
+        return None
+    before = path.lstat()
     connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     with connection:
         try:
-            connection.connect(str(socket_path()))
+            connection.connect(str(path))
         except OSError:  # no pane
             return None
+        _check_same_socket(path, before)
         with contextlib.suppress(OSError):  # the pane may refuse it unread: read its reply
             connection.sendall(struct.pack(">Q", len(payload)) + payload)
         try:
@@ -1060,11 +1257,7 @@ def request(kind: MessageKind, body: object, timeout: float = _REPLY_TIMEOUT) ->
             return None
     if answer is None:
         return None
-    try:
-        reply = pickle.loads(answer)
-    except Exception:  # a pane of another version
-        return None
-    return reply if isinstance(reply, Reply) else None
+    return _load_reply(answer)
 
 
 def _recv_exact(connection: socket.socket, length: int) -> bytes | None:
@@ -1091,6 +1284,11 @@ def send(plot: PlotSpec | SupPlotsSpec) -> bool:
     -------
     bool
         True when a pane took it, False when no pane is listening.
+
+    Raises
+    ------
+    UnsafeSocketError
+        When the socket or its directory is not safely the user's own.
     """
     return request("plot", plot) is not None
 

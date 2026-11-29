@@ -295,7 +295,11 @@ class Pane:
 
 def _report_plot(plot: PlotSpec | SupPlotsSpec) -> None:
     """Send a plot to the pane and say in the REPL where it went, or what went wrong."""
-    reply = request("plot", plot)
+    try:
+        reply = request("plot", plot)
+    except PaneError as error:  # an unsafe socket: say why, without a traceback
+        print(_color("31", f"  ✗ not sent to the pane: {error}"))
+        return
     if reply is None:
         print(_dim(f"  {_NO_PANE}"))
     elif reply.error:

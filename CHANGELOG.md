@@ -2,6 +2,12 @@
 
 All notable changes to ggrust. Each version is also a [GitHub Release](https://github.com/datavil/ggrust/releases).
 
+## [Unreleased]
+
+### Added (experimental)
+
+- Terminal workspace 0.1.0: the `ggrust` command opens a Ghostty window with a Python REPL on the left and a plot pane on the right (macOS); `ggrust pane` runs only the pane, on macOS or Linux in any terminal with Kitty graphics. Plots typed at the prompt draw in the pane at its size, and the pane keeps a history of plots, data tables and help pages. The REPL has `show`, `help`, `last`, `save`, `style`, `size` and `clear`. Experimental and versioned on its own (`ggrust --version`), outside the stability promise: commands, keys and the socket protocol may change in any release. On Windows `ggrust` exits with a message. See the [terminal workspace guide](docs/guide/terminal.md).
+
 ## [1.1.0] - 2026-11-24
 
 ### Added

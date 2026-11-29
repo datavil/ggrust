@@ -1179,3 +1179,46 @@ def test_prompt_is_a_dim_marker_with_a_blank_continuation(monkeypatch: pytest.Mo
     monkeypatch.setattr(sys, "ps2", "... ", raising=False)
     _pane_repl.install_prompt()
     assert ">>>" not in str(sys.ps1) and str(sys.ps2) == "  "
+
+
+def test_dedent_block_removes_the_shared_indent_of_copied_lines() -> None:
+    from ggrust._pane_repl import dedent_block
+
+    assert dedent_block("  x = 1\n  y = [1,\n       2]\n") == "x = 1\ny = [1,\n     2]\n"
+    assert (
+        dedent_block("\n   for i in range(2):\n       print(i)")
+        == "\nfor i in range(2):\n    print(i)"
+    )
+    code = "if True:\n    x = 1\n"
+    assert dedent_block(code) == code  # valid code is never changed
+    assert dedent_block("x = '''\n  a\n'''") == "x = '''\n  a\n'''"
+    assert dedent_block("") == ""
+
+
+def test_console_runs_a_block_pasted_with_a_shared_indent() -> None:
+    from ggrust._pane_repl import _Console
+
+    namespace: dict[str, object] = {}
+    console = _Console(namespace)
+    for line in ["  total = 0", "  for i in range(3):", "      total += i", ""]:
+        console.push(line)
+    assert namespace["total"] == 3
+
+
+def test_new_repl_input_is_dedented(monkeypatch: pytest.MonkeyPatch) -> None:
+    simple_interact = pytest.importorskip("_pyrepl.simple_interact")
+    from ggrust import _pane_repl
+
+    seen: list[str] = []
+
+    def read(more_lines: object, ps1: object, ps2: object) -> str:
+        seen.append(str(more_lines("  if True:")))  # ty: ignore[call-non-callable]
+        return "  a = 1\n  b = 2"
+
+    monkeypatch.setattr(simple_interact, "multiline_input", read)
+    assert _pane_repl.install_dedent()
+    assert (
+        simple_interact.multiline_input(lambda text: text.startswith("if"), "", "")
+        == "a = 1\nb = 2"
+    )
+    assert seen == ["True"]  # the completeness check sees the dedented text

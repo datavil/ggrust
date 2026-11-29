@@ -22,6 +22,7 @@ import re
 import rlcompleter
 import shutil
 import sys
+import textwrap
 import time
 import types
 from typing import TYPE_CHECKING, Literal
@@ -690,6 +691,71 @@ def install_dividers() -> bool:
     return True
 
 
+# --- pasted indent --------------------------------------------------------------
+
+
+def dedent_block(source: str) -> str:
+    """Remove the leading whitespace every line of a block shares.
+
+    Lines copied back from the REPL's own history carry the blank continuation prompt
+    (see ``prompts``), and Python refuses a top-level block that starts indented.
+    Valid top-level code never shares an indent, so this never changes code that ran.
+
+    Parameters
+    ----------
+    source : str
+        The block as typed or pasted.
+
+    Returns
+    -------
+    str
+        The block without the shared indent; unchanged when its first line is not indented.
+    """
+    first = next((line for line in source.splitlines() if line.strip()), "")
+    if not first[:1].isspace():
+        return source
+    return textwrap.dedent(source)
+
+
+class _Console(code.InteractiveConsole):
+    """``code.InteractiveConsole`` that removes a block's shared indent before running it."""
+
+    def runsource(
+        self,
+        source: str,
+        filename: str = "<input>",
+        symbol: str = "single",
+    ) -> bool:
+        return super().runsource(dedent_block(source), filename, symbol)
+
+
+def install_dedent() -> bool:
+    """Make the new REPL (``_pyrepl``) remove a block's shared indent before running it.
+
+    The basic REPL gets the same from ``_Console`` in ``interact()``.
+
+    Returns
+    -------
+    bool
+        False when the new REPL's private API is not there, so nothing was changed.
+    """
+    try:
+        from _pyrepl import simple_interact  # ty: ignore[unresolved-import]
+
+        read = simple_interact.multiline_input
+    except (ImportError, AttributeError):
+        return False
+
+    def multiline_input(more_lines: Callable[[str], bool], ps1: object, ps2: object) -> str:
+        def more(text: str) -> bool:
+            return more_lines(dedent_block(text))
+
+        return dedent_block(read(more, ps1, ps2))
+
+    simple_interact.multiline_input = multiline_input
+    return True
+
+
 # --- banner ---------------------------------------------------------------------
 
 
@@ -741,7 +807,7 @@ def interact() -> None:
         return
     with contextlib.suppress(ImportError):
         import readline  # noqa: F401  # line editing for input()
-    console = code.InteractiveConsole(vars(sys.modules["__main__"]))
+    console = _Console(vars(sys.modules["__main__"]))
     console.interact(banner="", exitmsg="")
     raise SystemExit(0)
 
@@ -758,6 +824,7 @@ def start() -> Pane:
     install_completer()
     install_prompt()  # before the dividers, which wrap ``sys.ps1``
     install_dividers()
+    install_dedent()
     print(repl_banner())
     return Pane()
 

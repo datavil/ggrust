@@ -26,6 +26,7 @@ nav = [
     { "Animation" = "guide/animation.md" },
     { "Interactivity" = "guide/interactivity.md" },
     { "Export" = "guide/export.md" },
+    { "Terminal workspace" = "guide/terminal.md" },
     { "Migrating from lets-plot" = "migration.md" },
     { "Stability" = "guide/stability.md" },
   ] },

@@ -29,7 +29,7 @@ dependencies = [
 ]
 
 [project.scripts]
-ggrust = "ggrust._viewer:main"
+ggrust = "ggrust._cli:main"
 
 [project.urls]
 Repository = "https://github.com/datavil/ggrust"

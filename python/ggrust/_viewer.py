@@ -1,4 +1,4 @@
-"""Prototype: an RStudio-style plot pane for the terminal.
+"""An RStudio-style plot pane for the terminal.
 
 A viewer process (``python -m ggrust._viewer``) owns a terminal pane and keeps a
 history of pages: plots, rendered to fill the pane (and re-rendered when it is
@@ -19,7 +19,8 @@ so they sit on the terminal's background. Messages travel pickled over a socket 
 the user can open (in a 0700 directory of the user's own); the client checks the
 directory and socket are the user's before it connects, and reads replies with a
 restricted unpickler. Does not: work without Kitty graphics, or handle tmux.
-Not part of the public API: a prototype on its own branch.
+Experimental and versioned on its own (``TERMINAL_VERSION``, 0.x); ``_PROTOCOL`` is the
+socket message version. Not part of the public API.
 """
 
 from __future__ import annotations
@@ -85,7 +86,8 @@ _FALLBACK_CELL = (10, 20)  # device pixels per cell when the terminal reports no
 _FALLBACK_SIZE = (24, 80)  # rows and columns when the terminal reports none
 _MAX_PENDING = 4096  # characters of an unfinished escape sequence kept between reads
 _REPLY_TIMEOUT = 120.0  # seconds a client waits for the pane to draw and answer
-_PROTOCOL = "ggrust-pane/1"  # first item of every message tuple
+TERMINAL_VERSION = "0.1.0"  # the terminal workspace's own version (experimental, 0.x)
+_PROTOCOL = "ggrust-pane/1"  # first item of every message tuple: the socket message version
 _MAX_TABLE_ROWS = 10_000  # rows of a frame sent to the pane; the rest is only counted
 _MAX_PLOT_SIDE = 20_000  # layout pixels; ``size`` refuses larger sides
 
@@ -1359,8 +1361,10 @@ end tell
     subprocess.run(["osascript", "-e", script], check=True)
 
 
-_USAGE = """\
-usage: ggrust [pane [auto|dark|light|none]]
+_USAGE = f"""\
+ggrust terminal workspace {TERMINAL_VERSION} (experimental)
+
+usage: ggrust [pane [auto|dark|light|none]] | --version | --help
 
   ggrust         open a Ghostty window: Python REPL left, plot pane right (macOS)
   ggrust pane    run only the plot pane in this terminal; plots typed in a REPL
@@ -1391,6 +1395,10 @@ def main(arguments: list[str] | None = None) -> None:
             sys.exit(f"ggrust: could not open a Ghostty window ({error}); is Ghostty installed?")
     elif arguments[0] in ("-h", "--help"):
         print(_USAGE)
+    elif arguments[0] in ("-V", "--version") and len(arguments) == 1:
+        from ggrust import __version__
+
+        print(f"ggrust terminal workspace {TERMINAL_VERSION} (experimental; ggrust {__version__})")
     elif arguments[0] == "pane" and len(arguments) <= 2:
         style = arguments[1] if len(arguments) == 2 else "auto"
         if style not in _STYLES:

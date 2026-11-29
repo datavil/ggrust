@@ -1,12 +1,13 @@
-"""Prototype: the REPL side of the terminal workspace (the left pane of ``ggrust``).
+"""The REPL side of the terminal workspace (the left pane of ``ggrust``).
 
 ``start()`` runs from the REPL's startup file. It sends plots you type to the pane
 and says where they went (or why they could not be drawn), completes keyword
 arguments on Tab, prints the banner, and returns the ``pane`` object. ``names(pane)``
 gives the REPL the workspace controls as bare names: ``show``, ``help`` (in the pane,
 else Python's), ``last``, ``save``, ``style``, ``size`` and ``clear``. These exist only
-in the workspace REPL; nothing is added to ``from ggrust import *``. Not part of the
-public API: a prototype on its own branch.
+in the workspace REPL; nothing is added to ``from ggrust import *``.
+Experimental, part of the terminal workspace (``TERMINAL_VERSION`` in
+``ggrust._viewer``); not part of the public API.
 """
 
 from __future__ import annotations
@@ -26,7 +27,14 @@ import types
 from typing import TYPE_CHECKING, Literal
 
 from ggrust._pane_pages import help_text
-from ggrust._viewer import _MAX_TABLE_ROWS, PaneError, Reply, request, size_problem
+from ggrust._viewer import (
+    _MAX_TABLE_ROWS,
+    TERMINAL_VERSION,
+    PaneError,
+    Reply,
+    request,
+    size_problem,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -703,7 +711,12 @@ def repl_banner() -> str:
     clear = "\x1b[H\x1b[2J" if sys.stdout.isatty() else ""
     code = lambda text: _color("36", text)  # noqa: E731
     lines = [
-        clear + _color("1", "ggrust") + _dim(f" {__version__} · plots show in the pane →"),
+        clear
+        + _color("1", "ggrust")
+        + _dim(
+            f" {__version__} · workspace {TERMINAL_VERSION} (experimental)"
+            " · plots show in the pane →"
+        ),
         "",
         row("imported", code("from ggrust import *")),
         row("", code("from ggrust.data import *")),

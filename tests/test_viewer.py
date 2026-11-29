@@ -1,4 +1,4 @@
-"""The terminal plot pane prototype (``ggrust._viewer``): unit tests and pty-driven runs.
+"""The terminal plot pane (``ggrust._viewer``): unit tests and pty-driven runs.
 
 The pty tests start a real pane as a child process on a pseudo-terminal, send it
 plots over its socket and read what it writes. A reader thread drains the pty

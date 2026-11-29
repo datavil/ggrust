@@ -1,9 +1,10 @@
-"""Prototype: the pages the terminal plot pane shows, and how text pages are laid out.
+"""The pages the terminal plot pane shows, and how text pages are laid out.
 
 The pane's history holds pages: a plot, a data table (``show(frame)``) or a text
 page (``help(geom_point)``). This module lays out tables and text as lines of
 terminal cells, with colors, cut to the pane's width. It does no terminal I/O.
-Not part of the public API: a prototype on its own branch.
+Experimental, part of the terminal workspace (``TERMINAL_VERSION`` in
+``ggrust._viewer``); not part of the public API.
 """
 
 from __future__ import annotations

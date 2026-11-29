@@ -1,7 +1,11 @@
 # ruff: noqa: F403, F405
-"""Prototype demo: draw ggrust plots inline in Ghostty (or Kitty, WezTerm).
+"""Experimental demo: draw ggrust plots inline in Ghostty (or Kitty, WezTerm).
 
 Run it in a Ghostty window:  uv run python examples/terminal_demo.py
+
+``show_in_terminal`` is a private, experimental helper of the terminal workspace and
+may change in any release. For the documented workflow, run ``ggrust`` (a REPL beside
+a plot pane); see docs/guide/terminal.md.
 """
 
 from ggrust import *

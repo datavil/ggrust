@@ -1,8 +1,9 @@
-"""Prototype: show a plot inline in a terminal through the Kitty graphics protocol.
+"""Show a plot inline in a terminal through the Kitty graphics protocol.
 
 Works in terminals that speak the Kitty graphics protocol (Ghostty, Kitty, WezTerm).
 Does not detect support, fall back to text cells, or handle tmux passthrough yet.
-Not part of the public API: this module is a prototype on its own branch.
+Experimental, part of the terminal workspace (``TERMINAL_VERSION`` in
+``ggrust._viewer``); not part of the public API.
 """
 
 from __future__ import annotations

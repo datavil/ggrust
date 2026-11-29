@@ -483,6 +483,52 @@ def test_plot_hook_reports_an_unsafe_socket_in_one_line(
     assert "not sent to the pane: the socket is not yours" in capsys.readouterr().out
 
 
+def test_replies_never_allocate_from_a_size_they_name() -> None:
+    import numpy as np
+
+    class Sized:  # the attack form: a constructor called with a size, here a tiny one
+        def __init__(self, build: Callable[..., object], *arguments: object) -> None:
+            self.build, self.arguments = build, arguments
+
+        def __reduce__(self) -> tuple[Callable[..., object], tuple[object, ...]]:
+            return (self.build, self.arguments)
+
+    sized = (Sized(bytearray, 8), Sized(np.ndarray, (8,)))
+    # Tiny sizes: the refusal is by name, before anything is built.
+    for value in (*sized, np.array([None, 1], dtype=object), np.arange(4)[::2]):
+        reply = _viewer._load_reply(pickle.dumps(_viewer.Reply(value=value)))
+        assert reply is not None and reply.value is None and reply.error is not None
+    for name in (("builtins", "bytearray"), ("numpy", "ndarray")):
+        assert name not in _viewer._REPLY_GLOBALS
+    assert not [name for name in _viewer._REPLY_GLOBALS if name[1] == "_reconstruct"]
+    kept = _viewer._load_reply(pickle.dumps(_viewer.Reply(value=np.arange(4.0))))
+    assert kept is not None and kept.error is None and list(kept.value) == [0, 1, 2, 3]
+
+
+def test_request_does_not_read_a_reply_longer_than_the_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    directory = _private_runtime("long-reply")
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        server.bind(str(directory / "viewer.sock"))
+        server.listen()
+
+        def answer() -> None:
+            connection, _ = server.accept()
+            with connection:
+                connection.sendall(struct.pack(">Q", _viewer._MAX_REPLY + 1) + b"x" * 64)
+
+        thread = threading.Thread(target=answer, daemon=True)
+        thread.start()
+        monkeypatch.setenv("GGRUST_VIEWER_SOCKET", str(directory / "viewer.sock"))
+        assert _viewer.request("control", ("state", None), timeout=5) is None
+        thread.join(5)
+    finally:
+        server.close()
+        _remove_tree(directory)
+
+
 def test_replies_only_unpickle_plots_and_plain_values() -> None:
     import datetime
 

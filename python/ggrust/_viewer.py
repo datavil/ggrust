@@ -81,6 +81,7 @@ _FRAME = 1  # cells of box border on each side of the plot
 _RESIZE_PAUSE = 0.15  # seconds without resize events before re-rendering
 _RECEIVE_TIMEOUT = 3.0  # seconds a client may take to send one plot
 _MAX_PAYLOAD = 1 << 30  # bytes; larger messages are refused unread
+_MAX_REPLY = _MAX_PAYLOAD + (1 << 20)  # bytes; a client reads no longer reply
 _MAX_SOCKET_PATH = 103  # bytes; macOS caps AF_UNIX paths at 104 with the NUL
 _FALLBACK_CELL = (10, 20)  # device pixels per cell when the terminal reports none
 _FALLBACK_SIZE = (24, 80)  # rows and columns when the terminal reports none
@@ -276,7 +277,10 @@ def _check_same_socket(path: Path, before: os.stat_result) -> None:
 
 # What a reply may hold, besides plain builtins and the spec classes of a plot (any
 # ``FeatureSpec`` subclass in ``ggrust.plot``): the ``Reply`` itself and the data of a
-# ``last`` plot (polars, numpy, datetime). Exact names only, never whole modules.
+# ``last`` plot (polars, numpy, datetime). Exact names only, never whole modules, and
+# no constructor that allocates from a number in the reply (``bytearray(n)``, numpy's
+# ``ndarray(shape)`` or ``_reconstruct``): everything built is bounded by the reply's
+# own bytes, which ``_MAX_REPLY`` caps.
 _REPLY_GLOBALS = frozenset(
     {
         ("ggrust._viewer", "Reply"),
@@ -290,19 +294,14 @@ _REPLY_GLOBALS = frozenset(
         ("datetime", "timezone"),
         ("decimal", "Decimal"),
         ("numpy", "dtype"),
-        ("numpy", "ndarray"),
         ("numpy._core.numeric", "_frombuffer"),
         ("numpy.core.numeric", "_frombuffer"),
-        ("numpy._core.multiarray", "_reconstruct"),
-        ("numpy.core.multiarray", "_reconstruct"),
         ("numpy._core.multiarray", "scalar"),
         ("numpy.core.multiarray", "scalar"),
         ("builtins", "slice"),
         ("builtins", "set"),
         ("builtins", "frozenset"),
-        ("builtins", "bytearray"),
         ("builtins", "complex"),
-        ("builtins", "range"),
     }
 )
 
@@ -1254,6 +1253,8 @@ def request(kind: MessageKind, body: object, timeout: float = _REPLY_TIMEOUT) ->
             if header is None:
                 return None
             (length,) = struct.unpack(">Q", header)
+            if length > _MAX_REPLY:  # not a pane of ours: never read it
+                return None
             answer = _recv_exact(connection, length)
         except OSError:  # no pane, it went away, or it took too long
             return None

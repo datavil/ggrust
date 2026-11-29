@@ -19,6 +19,13 @@ Assume the code under review is wrong. Your job is to prove it.
 - Confirm each bug: run `cargo test`, `uv run pytest`, or a small repro script. Put
   scratch scripts and rendered images outside the repo source tree
   (`tests/visual/output/` is fine for renders).
+- No single repro or script you write may allocate more than about 1 GB of memory;
+  running the project's own test suites is fine. "Huge counts" and
+  size attacks (pickle bombs, giant arrays, enormous render sizes) are proven with tiny
+  sizes or by reading the code path (allowlists, limits). Memory caps such as
+  `resource.setrlimit(resource.RLIMIT_AS, ...)` are not enforced on macOS, so do not
+  rely on them. Never run a real multi-GB allocation: it runs the user's machine out
+  of memory.
 - Do not edit source, test or golden files. Do not commit.
 
 Report only confirmed or strongly plausible bugs, most severe first. For each one:

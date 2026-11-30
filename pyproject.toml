@@ -28,6 +28,13 @@ dependencies = [
     "polars>=1.30",
 ]
 
+[project.optional-dependencies]
+# The experimental workspace app (``python -m ggrust._workspace``); the library needs none of it.
+workspace = [
+    "textual>=8.2",
+    "textual-image>=0.14; python_version >= '3.12'",
+]
+
 [project.scripts]
 ggrust = "ggrust._cli:main"
 
@@ -48,6 +55,8 @@ dev = [
     "pyarrow>=26.0.0",
     "pytest>=8",
     "ruff>=0.15",
+    "textual>=8.2",
+    "textual-image>=0.14; python_version >= '3.12'",
     "ty>=0.0.43",
 ]
 docs = [

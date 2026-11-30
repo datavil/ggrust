@@ -1,10 +1,13 @@
 """The ``ggrust`` console command: checks the platform, then runs the terminal workspace.
 
-The workspace (``ggrust._viewer``) needs a POSIX terminal and Unix sockets, and imports
-``fcntl``, ``termios`` and ``tty`` at the top. This entry point imports it only on
-macOS and Linux, so on Windows ``ggrust`` exits with a message instead of a traceback.
-Experimental, versioned on its own (``ggrust._viewer.TERMINAL_VERSION``); not part of
-the public API.
+``ggrust`` opens the workspace app (``ggrust._workspace``) in the current terminal;
+it needs the ``workspace`` extra (Textual), and without it falls back to the classic
+workspace after saying how to install the extra. ``ggrust --classic`` opens the
+classic one (``ggrust._viewer``: a Ghostty window split into a REPL and a pane).
+Both need a POSIX terminal and import ``fcntl``, ``termios`` and ``tty`` at the top,
+so this entry point imports them only on macOS and Linux: on Windows ``ggrust``
+exits with a message instead of a traceback. Experimental, versioned on its own
+(``ggrust._viewer.TERMINAL_VERSION``); not part of the public API.
 """
 
 from __future__ import annotations
@@ -35,4 +38,61 @@ def main(arguments: list[str] | None = None) -> None:
         sys.exit(_WINDOWS_MESSAGE)
     from ggrust import _viewer
 
-    _viewer.main(arguments)
+    arguments = sys.argv[1:] if arguments is None else arguments
+    if arguments in ([], ["--demo"]):
+        if not _has_textual():
+            print(_NO_TEXTUAL, file=sys.stderr)
+            _viewer.main([])
+            return
+        from ggrust._workspace.app import main as run_app
+
+        run_app(arguments)
+    elif arguments == ["--classic"]:
+        _viewer.main([])
+    elif arguments and arguments[0] in ("-h", "--help"):
+        print(usage(_viewer.TERMINAL_VERSION))
+    else:
+        _viewer.main(arguments)
+
+
+_NO_TEXTUAL = (
+    "ggrust: the workspace app needs the 'workspace' extra (Textual); install it with\n"
+    "    pip install 'ggrust[workspace]'    (or: uv add 'ggrust[workspace]')\n"
+    "Opening the classic workspace instead (ggrust --classic)."
+)
+
+
+def _has_textual() -> bool:
+    """Whether Textual (the ``workspace`` extra) is installed."""
+    import importlib.util
+
+    return importlib.util.find_spec("textual") is not None
+
+
+def usage(version: str) -> str:
+    """Return the ``ggrust --help`` text.
+
+    Parameters
+    ----------
+    version : str
+        The terminal workspace's version.
+
+    Returns
+    -------
+    str
+        The usage text.
+    """
+    return f"""\
+ggrust terminal workspace {version} (experimental)
+
+usage: ggrust [--demo | --classic | pane [auto|dark|light|none]] | --version | --help
+
+  ggrust            open the workspace in this terminal: console left, Plots, Data
+                    and Help tabs right (needs the 'workspace' extra and a terminal
+                    with Kitty graphics, such as Ghostty, Kitty or WezTerm)
+  ggrust --demo     the same, with a few example plots
+  ggrust --classic  the classic workspace: a Ghostty window with Python's REPL left
+                    and a plot pane right (macOS)
+  ggrust pane       run only the classic plot pane in this terminal; plots typed in a
+                    REPL with the same GGRUST_VIEWER_SOCKET show in it. The style picks
+                    how plots without a flavor of their own look (default: auto)."""

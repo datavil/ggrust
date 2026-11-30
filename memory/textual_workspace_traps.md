@@ -1,0 +1,17 @@
+# Textual traps in the workspace app
+
+**Broke (W1, 2026-11-30):** the app stored its own resize debounce in `self._resize_timer`.
+Textual's `App` uses that private name for its own resize handling, so after the first
+terminal resize the layout never followed again (pilot: screen 180x50, `#main` still
+120x38). Nothing raised. **Rule:** no `_`-prefixed attributes on `App`/`Widget` subclasses
+unless grepped against `textual/` first (`grep -rn "self\._name\b" .venv/.../textual`);
+prefer a descriptive public name (`_plot_resize_timer` now).
+
+**Broke:** F6 did nothing while the editor had focus: `TextArea` binds `f6` (select line).
+App-level keys that must work everywhere need `priority=True`.
+
+**Also:** `TextArea.history` is its undo history (`checkpoint()`): never name an attribute
+`history` on a `TextArea` subclass. Textual dispatches `on_mount` (and other handlers) up
+the MRO, so a subclass's `on_mount` does not replace the base one. Use pilot +
+`app.save_screenshot()` and render the SVG with Chrome (Playwright `channel="chrome"`, drop
+`@font-face`) to look at layouts headlessly.

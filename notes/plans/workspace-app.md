@@ -212,3 +212,52 @@ intermediates on resize and writes past Textual's output. W1 needs from
 textual-image only its terminal probe (cell size, Kitty support), which is small
 enough to own as well. W1 should also keep recent images in the terminal (by id)
 so switching plots re-places instead of re-sending.
+
+## W1 results (MVP, 2026-11-30)
+
+`ggrust` now opens the workspace app in the current terminal; `ggrust --classic`
+keeps the Ghostty split until the user accepts W1. Without textual, `ggrust` says how
+to install `ggrust[workspace]` and falls back to classic. `TERMINAL_VERSION` is 0.2.0.
+
+### What was built (ideas 1-6)
+
+1. Console editor (`editor.py`): tree-sitter highlighting, auto-indent, dedent on
+   Backspace, Enter runs a complete block (`codeop` in exec mode, an open compound
+   statement waits for a blank line), history on Up/Down and Ctrl-R, pasted blocks
+   run as one with their shared indent removed.
+2. Completion (`completion.py`): keyword arguments of the open call first, then
+   names, each with its docstring line; aesthetics inside `aes(`, `geom_*(`,
+   `stat_*(`. Nothing inside strings, comments or right after `=`. Runs in the app,
+   over ggrust's own names (names made in the kernel are not seen; W2).
+3. Plots tab: history (F2/F3), re-render on resize (debounced), zoom (F4), save
+   (Ctrl-S, unique names), dark/light/none flavor (F6), only the last 12 PNGs kept
+   in memory (older ones re-render on demand), the last 8 kept in the terminal by
+   id so switching plots re-places instead of re-sending.
+4. Help tab: `help(x)` and F1 on the word under the cursor (or the open call).
+5. Data tab: `show(frame)` as a `DataTable`, header with type and null count,
+   first 10,000 rows (polars, LazyFrame or pandas).
+6. Kernel safety: Ctrl-C interrupts (SIGINT only while busy), F5 restarts, the
+   app gives up after 3 failed starts and shows the worker's stderr; status bar
+   with busy/idle, memory, last run and render time.
+
+Decisions taken: our own `KittyImage` and terminal probe (textual-image dropped),
+`tree-sitter` + `tree-sitter-python` added to the extra for highlighting.
+
+### Numbers (Ghostty, demo block)
+
+Kernel 99 MB, app 101 MB, render 10-11 ms per plot at pane size.
+
+### Bugs found by the bug-hunters (fixed, with tests)
+
+UI: Enter on indented continuations, completion inside comments and multi-line
+strings, mid-word accept, keywords offered after `=`, non-ASCII names, Ctrl-C in the
+search box, `#` inside a string breaking auto-indent, F1 right after `(`, double
+Ctrl-S reusing a name, the menu not refreshing on Backspace. Kernel: a raising
+`__doc__` killed the kernel on F1, an unguarded message callback, an interrupt lost
+before exec, a sent plot dropped on interrupt. Found while checking: RichLog's
+default `min_width=78` cropped narrow logs (now 20, rules expand).
+
+### Known gaps (W2 or later)
+
+Ghostty's OSC 11 `rgba:` reply falls back to dark; completion does not see kernel
+names; continuation lines of the echo wrap to column 0.

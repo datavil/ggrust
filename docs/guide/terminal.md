@@ -1,27 +1,31 @@
 # Terminal workspace
 
-The `ggrust` command opens a terminal workspace: a Python REPL on the left and a plot
-pane on the right. Every plot you type at the prompt is drawn in the pane at the
-pane's size, and drawn again when the pane is resized. The pane keeps a history of
-pages (plots, data tables and help pages) that you page through with the arrow keys.
+The `ggrust` command opens a workspace in the terminal you run it in: a Python
+console on the left, and Plots, Data and Help tabs on the right. Every plot you type
+is drawn in the Plots tab at its size, and drawn again when the tab changes size.
 
 !!! warning "Experimental"
 
     The terminal workspace is experimental and has its own version (0.x, shown by
-    `ggrust --version` and in the REPL banner). It is not covered by the
+    `ggrust --version`). It is not covered by the
     [stability promise](stability.md#experimental-features): its commands, keys and
-    socket protocol may change in any release.
+    protocol may change in any release.
 
 ## Requirements
 
-- **macOS or Linux.** The workspace needs a POSIX terminal and Unix sockets; on
-  Windows the `ggrust` command exits with a message.
+- **macOS or Linux.** On Windows the `ggrust` command exits with a message.
+- **The `workspace` extra**, which brings [Textual](https://textual.textualize.io)
+  and tree-sitter (for syntax highlighting):
+
+    ```bash
+    pip install "ggrust[workspace]"
+    ```
+
+    or `uv add "ggrust[workspace]"`. Without it, `ggrust` says how to install it and
+    opens the classic workspace (below) instead.
 - **A terminal with Kitty graphics**, such as [Ghostty](https://ghostty.org), Kitty or
-  WezTerm. The pane draws plots as images with the Kitty graphics protocol. tmux is
-  not supported.
-- **Ghostty on macOS for the two-pane window.** `ggrust` opens a new Ghostty window
-  through AppleScript. Elsewhere, run the pane and the REPL in two panes yourself
-  (see below).
+  WezTerm, to see plots. In other terminals the workspace runs, but the Plots tab
+  says it cannot show images (`save` still works).
 
 ## Start it
 
@@ -31,34 +35,114 @@ In a project where ggrust is installed:
 ggrust
 ```
 
-or, with uv:
-
-```bash
-uv run ggrust
-```
-
-A Ghostty window opens with the REPL on the left and the pane on the right. The REPL
-starts with `from ggrust import *` and `from ggrust.data import *` already run, so the
-example datasets (`mpg`, `penguins`, `iris`, `economics`) are there:
+`ggrust --demo` starts with a few example plots. The console starts with
+`from ggrust import *` and `from ggrust.data import *` already run, so the example
+datasets (`mpg`, `penguins`, `iris`, `economics`) are there:
 
 ```python
 ggplot(mpg, aes("displ", "hwy", color="class")) + geom_point()
 ```
 
-The plot shows in the pane, and the REPL says which page it went to.
+The plot shows in the Plots tab, and the console says `↳ plot 1`. Every plot of a
+block is drawn, not only the last one.
 
-Without Ghostty on macOS, start the pane alone in one terminal pane and a REPL in
-another. Both must use the same socket, given by `GGRUST_VIEWER_SOCKET` (a path in a
-directory of your own):
+## The console
+
+Type code in the editor at the bottom; the output log is above it. The editor
+highlights Python and the bracket matching the one at the cursor.
+
+| Key | What it does |
+|---|---|
+| Enter | Run the block when it is complete, as in Python's REPL; otherwise add a line, indented like the one before (one level more after a `:`). Inside an indented block, an empty line runs it. |
+| Backspace | In a line's indentation, go back one level. |
+| Tab | Complete: keyword arguments of the call being typed (`geom_point(si` gives `size=` and `size_unit=`), aesthetics in `aes()`, `geom_*()` and `stat_*()`, and names (`geom_po`). Each candidate shows its line of documentation. One candidate is inserted at once; several open a menu (↑ ↓ to pick, Tab or Enter to take, Esc to close). Tab in a line's indentation indents. |
+| ↑ ↓ | On the first (last) line: the previous (next) block from the history; past the newest comes back what you were typing. |
+| Ctrl-R | Search the history: type part of a block; Ctrl-R again for an older match, Enter to take it, Esc to cancel. |
+| F1 | The help of the name under the cursor, in the Help tab. |
+| Ctrl-C | Interrupt the running block; when nothing runs, copy the selection or empty the editor. |
+| Ctrl-L | Empty the output log. |
+
+A pasted block runs as one block, and a block that shares an indent (copied from
+inside a function, say) has it removed first. Completion knows ggrust's own names
+and datasets, not the names you make in the console (`my_frame` is not offered);
+F1 and `help()` find those too.
+
+## Console commands
+
+The console has these names, also as methods of `pane` (type `pane` to list them).
+They exist only in the workspace console; `from ggrust import *` does not add them.
+
+| Command | What it does |
+|---|---|
+| `show(x)` | Show a data frame (polars or pandas) as a table in the Data tab, or a plot in the Plots tab. |
+| `help(x)` | Show the help of a function or class, formatted, in the Help tab. |
+| `last()` | Return the plot on screen, to build on: `last() + theme_bw()`. |
+| `save(filename, w=None, h=None)` | Save the plot on screen at the tab's size (or `w` x `h` pixels); the extension picks the format, as in `ggsave`. |
+| `style(name)` | How plots with no flavor of their own look: `"dark"`, `"light"` or `"none"`. |
+| `clear()` | Empty the plot history. |
+
+`input()` cannot read in the console (the kernel has no stdin) and raises
+`WorkspaceError`.
+
+## The tabs
+
+**Plots** shows the plot on screen, with ◀ ▶ through the history, `save`, `zoom` and
+the flavor button. Plots that set no flavor get `flavor_high_contrast_dark()` (or
+the light one, when the terminal background is light) and `flavor_transparent()`, so
+they sit on the terminal's background; their theme's own text colors give way to the
+flavor's, so text a library colors near-black stays readable. `save` writes the plot
+as you made it, without that look. The workspace keeps the images of the last 12
+plots seen; older ones are drawn again when you go back to them.
+
+**Data** shows `show(frame)` as a scrollable table: the frame's name, its row and
+column count, and each column's type and null count in the header (in yellow when
+it has nulls). Up to 10,000 rows are shown; a LazyFrame collects only those.
+
+**Help** shows `help(x)` and F1: the signature, then the docstring with its
+sections, parameters and examples set apart.
+
+## Keys
+
+| Key | What it does |
+|---|---|
+| F1 | Help on the name under the cursor. |
+| F2 / F3 | Previous / next plot. |
+| F4 | Zoom: the tabs take the whole screen (the plot is drawn again at that size); F4 again gives the console back. |
+| F5 | Restart the kernel. |
+| F6 | Next plot look: dark, light, none. |
+| Ctrl-S | Save the plot on screen as `ggrust-plot-<n>.png` (runs `save(...)` in the console). |
+| Ctrl-P | Command palette, with the same actions. |
+| Ctrl-Q | Quit. |
+
+## The kernel
+
+Code runs in a separate process, the kernel, so a long or stuck computation never
+freezes the workspace. The status line shows whether it is idle or busy, its memory
+and the app's, and the last run time. Ctrl-C interrupts a running block with a
+`KeyboardInterrupt`. F5 restarts the kernel: its names are gone, and plots made
+before stay viewable but can no longer be drawn at a new size or taken back with
+`last()`. A kernel that dies (a crash, `os._exit`) is restarted on its own; one that
+dies three times in a row while starting is left stopped, with its error output in
+the console, until F5.
+
+## Classic workspace
+
+`ggrust --classic` opens the workspace of terminal workspace 0.1: a Ghostty window
+(macOS, through AppleScript) with Python's own REPL on the left and a plot pane on
+the right. It will be removed once the new workspace is accepted.
+
+Without Ghostty on macOS, start the classic pane alone in one terminal pane and a
+REPL in another. Both must use the same socket, given by `GGRUST_VIEWER_SOCKET` (a
+path in a directory of your own):
 
 ```bash
 GGRUST_VIEWER_SOCKET=~/.ggrust-pane.sock ggrust pane
 ```
 
 `ggrust pane` takes an optional style, `auto` (the default), `dark`, `light` or
-`none`, see `style` below. `ggrust --help` lists the options.
+`none`. `ggrust --help` lists the options. tmux is not supported by the classic pane.
 
-## REPL commands
+### REPL commands
 
 The workspace REPL has these names, also as methods of `pane` (type `pane` to list
 them). They exist only in the workspace REPL; `from ggrust import *` does not add them.
@@ -83,7 +167,7 @@ stay. `save` writes the plot as you made it, without that look.
 holds anything else (pandas data, a function such as a `sec_axis` transform) stays in
 the pane, but `last()` refuses it; keep such a plot in a variable instead.
 
-## Pane keys
+### Pane keys
 
 Click the pane (or move focus to it) first.
 
@@ -97,7 +181,7 @@ Click the pane (or move focus to it) first.
 | `o` | Open the plot on screen in the browser, as interactive HTML. |
 | `q` | Quit the pane. |
 
-## Security
+### Security
 
 The REPL and the pane talk over a Unix socket in a directory only you can open
 (`$XDG_RUNTIME_DIR/ggrust` on Linux, else `ggrust-<uid>` in the temp directory, mode

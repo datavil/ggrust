@@ -1,10 +1,15 @@
-"""ggrust's own workspace app (W0 spike, experimental, not wired to the ``ggrust`` command).
+"""ggrust's own workspace app, opened by the ``ggrust`` command (experimental).
 
-A full-screen Textual app: a console (input box and output log) on the left and a
-plot pane on the right. Code runs in a separate worker process (``worker``), which
-renders every plot of a block with ggrust at the pane's pixel size. Launch it with
-``python -m ggrust._workspace``; it needs the ``workspace`` extra (Textual and
-textual-image). See ``notes/plans/workspace-app.md`` (W0 results).
+A full-screen Textual app in the current terminal: a console (output log and code
+editor) on the left, Plots, Data and Help tabs on the right, and a status line.
+Code runs in a separate kernel process (``worker``), which renders every plot of a
+block with ggrust at the Plots tab's pixel size. Needs the ``workspace`` extra
+(Textual, tree-sitter for highlighting) and a terminal with Kitty graphics.
 
-This package does not touch the current workspace (``_viewer``, ``_pane_repl``).
+Modules: ``app`` (the app), ``editor`` (the code editor), ``completion``
+(completion and help lookups), ``views`` (the tabs), ``kitty_image`` (the image
+widget), ``terminal`` (terminal probe and cell size), ``kernel`` (the app's side
+of the kernel), ``worker`` (the kernel), ``protocol`` (message framing),
+``errors``. See ``notes/plans/workspace-app.md`` and ``docs/guide/terminal.md``.
+Versioned with the terminal workspace (``ggrust._viewer.TERMINAL_VERSION``).
 """

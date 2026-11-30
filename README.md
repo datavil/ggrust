@@ -56,6 +56,8 @@ pip install ggrust
 uv add ggrust
 ```
 
+To work with ggrust plots in the terminal, try [ggtui](https://github.com/datavil/ggtui): a terminal workspace with a Python REPL and a plot pane (`uv tool install ggtui`).
+
 ## Quickstart
 
 ```python

@@ -34,7 +34,7 @@ from ggrust._workspace.editor import (
 )
 from ggrust._workspace.kitty_image import DIACRITICS, KEPT_IN_TERMINAL, KittyImage
 from ggrust._workspace.terminal import TerminalInfo, parse_probe
-from ggrust._workspace.views import DataView, HelpView
+from ggrust._workspace.views import DataView, HelpView, VariablesView
 from textual.pilot import Pilot
 from textual.widgets import DataTable, Static, TabbedContent
 
@@ -581,3 +581,380 @@ def test_editor_is_highlighted_as_python() -> None:
         assert editor.language == "python" and editor.match_cursor_bracket
 
     _run(scenario)
+
+
+# --- W2: variables, quick plots, completion of kernel names ------------------------
+
+
+def test_describe_and_user_names_skip_the_starting_names() -> None:
+    import polars as pl
+    from ggrust import geom_point, ggplot
+    from ggrust._workspace.variables import describe, user_names
+
+    namespace: dict[str, object] = {"ggplot": ggplot, "mpg": 1, "_private": 2}
+    baseline = dict(namespace)
+    namespace["mpg"] = 3  # rebound: the user's now
+    namespace["frame"] = pl.DataFrame({"a": [1, 2]})
+    assert user_names(namespace, baseline) == ["mpg", "frame"]
+    frame = describe("frame", namespace["frame"], [])
+    assert (frame["kind"], frame["summary"], frame["type"]) == (
+        "frame",
+        "2 rows x 1 columns",
+        "DataFrame",
+    )
+    plot_value = ggplot() + geom_point()
+    plot = describe("p", plot_value, [None, plot_value])
+    assert (plot["kind"], plot["summary"], plot["plot"]) == ("plot", "ggplot: point", 1)
+    long = describe("text", "x" * 500, [])
+    assert long["kind"] == "value" and len(long["summary"]) <= 80
+    function = describe("f", lambda a, b=1: a, [])
+    assert function["callable"] and function["summary"] == "f(a, b=1)"
+
+
+def test_completion_sees_kernel_names_and_their_attributes() -> None:
+    import polars as pl
+    from ggrust._workspace.completion import kernel_namespace
+    from ggrust._workspace.variables import describe
+
+    namespace = kernel_namespace(
+        [describe("cars", pl.DataFrame({"a": [1]}), []), describe("fit", lambda x: x, [])]
+    )
+    found = candidates("car", namespace)
+    assert [c.text for c in found] == ["cars"] and "1 rows x 1 columns" in found[0].detail
+    assert "cars.filter(" in [c.text for c in candidates("cars.fil", namespace)]
+    assert [c.text for c in candidates("cars.head(", namespace)] == ["n="]
+    assert [c.text for c in candidates("fi", namespace) if c.text.startswith("fit")] == ["fit("]
+    assert candidates("geom_poi", namespace)[0].text == "geom_point("  # ggrust's still there
+
+
+def test_variables_tab_lists_names_and_opens_them() -> None:
+    async def scenario(app: Workspace, pilot: Pilot[None]) -> None:
+        code = (
+            "import polars as pl\n"
+            "cars = pl.DataFrame({'speed': [1.0, 2.0, 3.0], 'kind': ['a', 'b', 'a']})\n"
+            f"p = {_POINTS}\n"
+            "count = 42"
+        )
+        done = await _run_block(app, pilot, code)
+        assert done["error"] is None
+        view = app.query_one("#variables-view", VariablesView)
+        names = {item["name"]: item for item in view.items}
+        assert set(names) == {"pl", "cars", "p", "count"}
+        assert names["cars"]["summary"] == "3 rows x 2 columns"
+        assert names["p"]["kind"] == "plot" and names["count"]["summary"] == "42"
+        # completion in the editor sees them
+        app.editor.set_text("car")
+        await pilot.press("tab")
+        assert app.editor.text == "cars"
+        app.editor.set_text("")
+        # Enter on the frame: show(cars) in the Data tab
+        app.show_tab("variables-tab")
+        table = view.query_one("#variables", DataTable)
+        table.focus()
+        table.move_cursor(row=[item["name"] for item in view.items].index("cars"))
+        await pilot.press("enter")
+        await _until(lambda: _active_tab(app) == "data-tab")
+        assert app.query_one("#data", DataView).variable == "cars"
+        # Enter on the plot: shown (it becomes a plot of the history), then switched to
+        app.show_tab("variables-tab")
+        table.focus()
+        table.move_cursor(row=[item["name"] for item in view.items].index("p"))
+        await pilot.press("enter")
+        await _until(lambda: len(app.plots) == 1)
+        await _until(lambda: any(i["name"] == "p" and i["plot"] == 0 for i in view.items))
+        app.show_tab("variables-tab")
+        table.focus()
+        table.move_cursor(row=[item["name"] for item in view.items].index("p"))
+        await pilot.press("enter")
+        await pilot.pause()
+        assert len(app.plots) == 1 and _active_tab(app) == "plots-tab"  # no second copy
+        app.editor.focus()
+        await _run_block(app, pilot, "del count")
+        assert "count" not in [item["name"] for item in view.items]
+
+    _run(scenario)
+
+
+def test_quick_plot_code_checks_column_types() -> None:
+    import polars as pl
+    from ggrust._workspace.errors import QuickPlotError
+    from ggrust._workspace.quick_plots import quick_plot_code
+
+    frame = pl.DataFrame(
+        {"hwy": [1.5, 2.0], "class": ["a", "b"], "year": [1999, 2008], "it's": [1, 2]}
+    )
+    assert quick_plot_code("mpg", frame, "histogram", "hwy") == (
+        'ggplot(mpg, aes("hwy")) + geom_histogram()'
+    )
+    assert quick_plot_code("mpg", frame, "bar", "class") == 'ggplot(mpg, aes("class")) + geom_bar()'
+    assert quick_plot_code("mpg", frame, "scatter", "year", "hwy") == (
+        'ggplot(mpg, aes("year", "hwy")) + geom_point()'
+    )
+    assert quick_plot_code("mpg", frame, "density", "it's") == (
+        'ggplot(mpg, aes("it\'s")) + geom_density()'
+    )
+    many = pl.DataFrame({"letter": list("abcdefghij")})
+    assert quick_plot_code("m", many, "bar", "letter").endswith("+ coord_flip()")
+    with pytest.raises(QuickPlotError, match="press b for a bar chart"):
+        quick_plot_code("mpg", frame, "histogram", "class")
+    with pytest.raises(QuickPlotError, match="press h for a histogram"):
+        quick_plot_code("mpg", frame, "bar", "hwy")
+    with pytest.raises(QuickPlotError, match="a name in the console"):
+        quick_plot_code(None, frame, "histogram", "hwy")
+
+
+def test_quick_plots_from_the_data_tab_run_their_code() -> None:
+    async def scenario(app: Workspace, pilot: Pilot[None]) -> None:
+        await _run_block(app, pilot, "show(mpg)")
+        view = app.query_one("#data", DataView)
+        table = view.query_one("#table", DataTable)
+        table.focus()
+        columns = view.frame.columns if view.frame is not None else []
+        table.move_cursor(column=columns.index("hwy"))
+        before = _done(app)
+        await pilot.press("h")
+        await _until(lambda: _done(app) > before and len(app.plots) == 1)
+        assert app.editor.run_history.entries[-1] == 'ggplot(mpg, aes("hwy")) + geom_histogram()'
+        # scatter: s on x, then s on y
+        app.show_tab("data-tab")
+        table.focus()
+        table.move_cursor(column=columns.index("displ"))
+        await pilot.press("s")
+        assert view.scatter_x == "displ"
+        table.move_cursor(column=columns.index("hwy"))
+        await pilot.press("s")
+        await _until(lambda: len(app.plots) == 2)
+        assert (
+            app.editor.run_history.entries[-1] == 'ggplot(mpg, aes("displ", "hwy")) + geom_point()'
+        )
+        # a histogram of a text column says what to press instead
+        app.show_tab("data-tab")
+        table.focus()
+        table.move_cursor(column=columns.index("class"))
+        await pilot.press("h")
+        await pilot.pause()
+        assert len(app.plots) == 2
+        log = " ".join(strip.text.strip() for strip in app.log_view.lines)
+        assert "QuickPlotError" in log and "'class' is str" in log and "bar chart" in log
+
+    _run(scenario)
+
+
+# --- W2: session persistence ------------------------------------------------------------
+
+
+def test_session_store_bounds_and_survives_junk(tmp_path: Path) -> None:
+    from ggrust._workspace import session
+
+    store = session.SessionStore(tmp_path)
+    store.save_history([f"x = {n}" for n in range(session.MAX_HISTORY + 5)] + ["y" * 30_000])
+    history = store.load_history()
+    assert len(history) == session.MAX_HISTORY and history[-1] == f"x = {session.MAX_HISTORY + 4}"
+    for number in range(session.MAX_PLOTS + 3):
+        store.add_plot(number + 1, _PNG, 10, 10, "dark", None)
+    assert len(store.load_plots()) == session.MAX_PLOTS
+    assert store.load_plots()[0].number == 4
+    assert len(list(store.plots_folder.glob("*.png"))) == session.MAX_PLOTS
+    (tmp_path / "history.json").write_text("{not json")
+    (store.plots_folder / "index.json").write_text(
+        '[{"number": 1, "png": "../../etc/passwd", "width": 1, "height": 1, "style": "dark"}]'
+    )
+    assert store.load_history() == [] and store.load_plots() == []
+    store.clear()
+
+
+def test_history_and_plots_survive_a_restart(tmp_path: Path) -> None:
+    async def first(app: Workspace, pilot: Pilot[None]) -> None:
+        await _run_block(app, pilot, "answer = 42")
+        await _run_block(app, pilot, _POINTS)
+        assert app.plots[0].spec_file is not None and app.plots[0].stored is not None
+
+    async def second(app: Workspace, pilot: Pilot[None]) -> None:
+        assert app.editor.run_history.entries == ["answer = 42", _POINTS]
+        assert len(app.plots) == 1 and app.plots[0].generation == 0
+        # the kept plot is taken on by the new kernel and re-rendered at the pane's size
+        await _until(lambda: app.plots[0].generation == app.kernel.generation)
+        assert (app.plots[0].width, app.plots[0].height) == app.pane_pixels()
+        done = await _run_block(app, pilot, "last() + theme_bw()")
+        assert done["error"] is None and len(app.plots) == 2
+        await _run_block(app, pilot, "clear()")
+        assert app.store is not None and app.store.plots == []
+
+    _run(first, data=tmp_path)
+    _run(second, size=(150, 44), data=tmp_path)
+    assert not list((tmp_path / "plots").glob("*.png"))
+
+
+# --- W2: ggrust run --watch ------------------------------------------------------------
+
+
+def test_watched_script_runs_again_on_save_and_replaces_its_plots(tmp_path: Path) -> None:
+    script = tmp_path / "plots.py"
+    script.write_text(f"n = 1\n{_POINTS}\n")
+
+    async def scenario(app: Workspace, pilot: Pilot[None]) -> None:
+        await _until(lambda: len(app.plots) == 1 and _done(app) >= 1)
+        await _run_block(app, pilot, "print(n)")
+        time.sleep(0.01)  # a new modification time on coarse clocks
+        script.write_text(
+            f"n = 2\n{_POINTS} + ggtitle('again')\nggplot(mpg, aes('hwy')) + geom_histogram()\n"
+        )
+        await _until(lambda: app.script_runs == 2 and _done(app) >= 3)
+        await _until(lambda: len(app.plots) == 2)
+        assert [plot.script_run for plot in app.plots] == [2, 2]
+        script.write_text("raise ValueError('broken')\n")  # a broken save keeps the plots
+        await _until(lambda: app.script_runs == 3 and _done(app) >= 4)
+        error = str(_last_done(app)["error"])
+        assert "ValueError: broken" in error and "plots.py" in error
+        assert len(app.plots) == 2
+
+    _run(scenario, script=script, watch=True)
+
+
+def test_run_arguments_are_checked(tmp_path: Path) -> None:
+    from ggrust._workspace.errors import ScriptError
+
+    script = tmp_path / "s.py"
+    script.write_text("x = 1\n")
+    assert app_module.script_argument(["run", str(script), "--watch"]) == (script, True)
+    with pytest.raises(ScriptError, match="it is missing"):
+        app_module.script_argument(["run", str(tmp_path / "nope.py")])
+    with pytest.raises(ScriptError, match="it is a folder"):
+        app_module.script_argument(["run", str(tmp_path)])
+    with pytest.raises(ScriptError, match="unknown option"):
+        app_module.script_argument(["run", str(script), "--fast"])
+    with pytest.raises(ScriptError, match="takes one script"):
+        app_module.script_argument(["run"])
+
+
+def test_probe_reads_ghosttys_rgba_background() -> None:
+    light = parse_probe(b"\x1b]11;rgba:ffff/ffff/ffff/ffff\x1b\\\x1b[?62;22c")
+    dark = parse_probe(b"\x1b]11;rgba:1e1e/1e1e/2e2e/ffff\x07\x1b[?1;2c")
+    assert (light.style, dark.style) == ("light", "dark")
+
+
+def test_echo_wraps_continuation_lines_under_the_code() -> None:
+    async def scenario(app: Workspace, pilot: Pilot[None]) -> None:
+        long = "x = " + " + ".join(["1"] * 60)
+        await _run_block(app, pilot, f"if True:\n    {long}\n")
+        lines = [strip.text for strip in app.log_view.lines]
+        start = next(n for n, line in enumerate(lines) if line.startswith("\u276f if True:"))
+        wrapped = lines[start + 1 : start + 4]
+        assert wrapped[0].startswith("      x = 1")
+        assert all(line.startswith("  ") for line in wrapped if line.strip())
+
+    _run(scenario, size=(100, 40))
+
+
+# --- W2 bug-hunt regressions ------------------------------------------------------------
+
+
+def test_describe_never_raises_and_skips_sorting_sets() -> None:
+    from ggrust._workspace.variables import describe
+
+    class Odd:
+        pass
+
+    Odd.__module__ = None  # ty: ignore[invalid-assignment]
+
+    class BadSignature:
+        @property
+        def __signature__(self) -> object:
+            raise RuntimeError("no")
+
+        def __call__(self) -> None:
+            pass
+
+    assert describe("odd", Odd(), [])["kind"] == "value"
+    assert describe("f", BadSignature(), [])["summary"] == "f(...)"
+    start = time.perf_counter()
+    big = describe("s", {str(n) for n in range(1_000_000)}, [])
+    assert big["summary"] == "set of 1,000,000 items" and time.perf_counter() - start < 0.2
+
+
+def test_completion_fixes_for_kernel_names() -> None:
+    import pathlib
+
+    from ggrust._workspace.completion import kernel_namespace
+    from ggrust._workspace.variables import describe
+
+    class Mine:
+        pass
+
+    namespace = kernel_namespace(
+        [
+            describe("p", pathlib.Path("."), []),
+            describe("thing", Mine(), []),
+            describe("geom_mine", lambda: None, []),
+        ]
+    )
+    texts = [c.text for c in candidates("p.cw", namespace)]
+    assert texts == ["p.cwd("]  # a classmethod keeps its ``(``
+    assert candidates("thing.", namespace) == []  # no stand-in internals
+    assert "color=" not in [c.text for c in candidates("geom_mine(", namespace)]
+
+
+def test_quick_plot_refuses_a_frame_named_like_ggrust() -> None:
+    import polars as pl
+    from ggrust._workspace.errors import QuickPlotError
+    from ggrust._workspace.quick_plots import quick_plot_code
+
+    with pytest.raises(QuickPlotError, match="hides ggrust's aes"):
+        quick_plot_code("aes", pl.DataFrame({"a": ["x"]}), "bar", "a")
+
+
+def test_session_index_with_junk_fields_is_skipped(tmp_path: Path) -> None:
+    import json
+
+    from ggrust._workspace import session
+
+    store = session.SessionStore(tmp_path)
+    (store.plots_folder / "a.png").write_bytes(_PNG)
+    good = {"number": 1, "png": "a.png", "width": 2, "height": 2, "style": "dark"}
+    junk = [
+        {**good, "png": 5},
+        {**good, "number": "x"},
+        {**good, "height": None},
+        {**good, "style": "pink"},
+        "not a dict",
+    ]
+    index = [*junk, {**good, "spec": "index.json"}]
+    (store.plots_folder / "index.json").write_text(json.dumps(index))
+    plots = store.load_plots()
+    assert len(plots) == 1 and plots[0].spec is None
+
+
+def test_show_takes_a_series_and_interrupt_keeps_a_watched_save(tmp_path: Path) -> None:
+    script = tmp_path / "slow.py"
+    script.write_text("import time\ntime.sleep(30)\n")
+
+    async def scenario(app: Workspace, pilot: Pilot[None]) -> None:
+        await _until(lambda: app.kernel.busy)
+        script.write_text("ran_again = True\n")
+        await _until(lambda: len(app.queue) == 1)
+        await pilot.press("ctrl+c")
+        await _until(lambda: any(i["name"] == "ran_again" for i in app.variables))
+        done = await _run_block(app, pilot, "import polars as pl\nshow(pl.Series('a', [1, 2]))")
+        assert done["error"] is None and _active_tab(app) == "data-tab"
+
+    _run(scenario, script=script, watch=True)
+
+
+def test_script_tracebacks_keep_frames_of_modules_beside_it(tmp_path: Path) -> None:
+    from ggrust._workspace.worker import _traceback
+
+    (tmp_path / "helper.py").write_text("def f():\n    return 1 / 0\n")
+    script = tmp_path / "main.py"
+    sys.path.insert(0, str(tmp_path))
+    try:
+        import helper  # ty: ignore[unresolved-import]
+
+        code = compile("helper.f()\n", str(script), "exec")
+        try:
+            exec(code, {"helper": helper})
+        except ZeroDivisionError as error:
+            text = _traceback(error, str(script))
+    finally:
+        sys.path.remove(str(tmp_path))
+        sys.modules.pop("helper", None)
+    assert "main.py" in text and "helper.py" in text and "return 1 / 0" in text

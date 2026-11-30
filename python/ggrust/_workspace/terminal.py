@@ -25,7 +25,10 @@ from typing import Literal
 Style = Literal["dark", "light", "none"]
 
 FALLBACK_CELL = (10.0, 20.0)  # device pixels per cell when the terminal reports none
-_BACKGROUND = re.compile(rb"\x1b\]11;rgb:([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+)")
+# ``rgb:R/G/B``, or ``rgba:R/G/B/A`` (Ghostty), each part 1-4 hex digits
+_BACKGROUND = re.compile(
+    rb"\x1b\]11;rgba?:([0-9a-fA-F]{1,4})/([0-9a-fA-F]{1,4})/([0-9a-fA-F]{1,4})"
+)
 _KITTY_REPLY = re.compile(rb"\x1b_Gi=31;([^\x1b]*)\x1b\\")
 _DEVICE_ATTRIBUTES = re.compile(rb"\x1b\[\?[\d;]*c")
 

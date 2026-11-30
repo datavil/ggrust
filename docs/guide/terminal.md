@@ -1,8 +1,9 @@
 # Terminal workspace
 
 The `ggrust` command opens a workspace in the terminal you run it in: a Python
-console on the left, and Plots, Data and Help tabs on the right. Every plot you type
-is drawn in the Plots tab at its size, and drawn again when the tab changes size.
+console on the left, and Plots, Data, Help and Variables tabs on the right. Every
+plot you type is drawn in the Plots tab at its size, and drawn again when the tab
+changes size.
 
 !!! warning "Experimental"
 
@@ -46,6 +47,31 @@ ggplot(mpg, aes("displ", "hwy", color="class")) + geom_point()
 The plot shows in the Plots tab, and the console says `↳ plot 1`. Every plot of a
 block is drawn, not only the last one.
 
+### Run a script, again on every save
+
+```bash
+ggrust run analysis.py --watch
+```
+
+opens the workspace with `analysis.py` run in its console. With `--watch`, every
+save (from any editor: vim, Zed, VS Code beside the workspace) runs it again, and its
+new plots replace those of its last run; a run that fails keeps the last plots on
+screen and shows the traceback with the script's line numbers. The script runs in
+the console's namespace, so its names are in the Variables tab and the console can
+work with them. Without `--watch`, the script runs once.
+
+### Your session is kept
+
+The input history and the plot list survive quitting: the next `ggrust` starts with
+the last session's history (↑, Ctrl-R) and plots (F2/F3). Kept plots are drawn again
+at the tab's size by the new kernel, and `last()` works on them once they are shown.
+Up to 1,000 history entries and 50 plots (200 MB) are kept, the oldest dropped first,
+in `~/Library/Application Support/ggrust/workspace` on macOS and
+`~/.local/share/ggrust/workspace` on Linux (`$XDG_DATA_HOME`); set
+`GGRUST_WORKSPACE_DATA` to use another folder. `clear()` deletes the kept plots too.
+To redraw a plot, the workspace keeps a copy of it, data included (plots over 8 MB
+keep only their image).
+
 ## The console
 
 Type code in the editor at the bottom; the output log is above it. The editor
@@ -55,7 +81,7 @@ highlights Python and the bracket matching the one at the cursor.
 |---|---|
 | Enter | Run the block when it is complete, as in Python's REPL; otherwise add a line, indented like the one before (one level more after a `:`). Inside an indented block, an empty line runs it. |
 | Backspace | In a line's indentation, go back one level. |
-| Tab | Complete: keyword arguments of the call being typed (`geom_point(si` gives `size=` and `size_unit=`), aesthetics in `aes()`, `geom_*()` and `stat_*()`, and names (`geom_po`). Each candidate shows its line of documentation. One candidate is inserted at once; several open a menu (↑ ↓ to pick, Tab or Enter to take, Esc to close). Tab in a line's indentation indents. |
+| Tab | Complete: keyword arguments of the call being typed (`geom_point(si` gives `size=` and `size_unit=`), aesthetics in `aes()`, `geom_*()` and `stat_*()`, names (`geom_po`), the names you made in the console (`my_fr` gives `my_frame`, with its shape), and their methods when their type is a library's (`my_frame.fil` gives `filter(`). Each candidate shows its line of documentation. One candidate is inserted at once; several open a menu (↑ ↓ to pick, Tab or Enter to take, Esc to close). Tab in a line's indentation indents. |
 | ↑ ↓ | On the first (last) line: the previous (next) block from the history; past the newest comes back what you were typing. |
 | Ctrl-R | Search the history: type part of a block; Ctrl-R again for an older match, Enter to take it, Esc to cancel. |
 | F1 | The help of the name under the cursor, in the Help tab. |
@@ -63,9 +89,8 @@ highlights Python and the bracket matching the one at the cursor.
 | Ctrl-L | Empty the output log. |
 
 A pasted block runs as one block, and a block that shares an indent (copied from
-inside a function, say) has it removed first. Completion knows ggrust's own names
-and datasets, not the names you make in the console (`my_frame` is not offered);
-F1 and `help()` find those too.
+inside a function, say) has it removed first. Completion learns the console's names
+after each block runs; it never waits for a running block.
 
 ## Console commands
 
@@ -98,8 +123,28 @@ plots seen; older ones are drawn again when you go back to them.
 column count, and each column's type and null count in the header (in yellow when
 it has nulls). Up to 10,000 rows are shown; a LazyFrame collects only those.
 
+In the table, the cursor picks a column. Quick plots write their ggrust code into
+the console and run it, so you see the grammar (and ↑ brings the code back to
+edit):
+
+| Key | Plot |
+|---|---|
+| h | A histogram of a numeric column: `ggplot(mpg, aes("hwy")) + geom_histogram()`. |
+| d | A density of a numeric column. |
+| b | A bar chart of a text, categorical, boolean or integer column (on its side with more than 8 levels). |
+| s | A scatter: `s` on the x column, then `s` on the y column (Esc forgets x). |
+
+Quick plots need a frame with a name in the console (`show(cars)`, not
+`show(mpg.head())`), and say which key to press when a column does not suit the plot.
+
 **Help** shows `help(x)` and F1: the signature, then the docstring with its
 sections, parameters and examples set apart.
+
+**Variables** lists the names you made in the console after every block: frames
+with their shape, plots with their geoms, functions with their signature, and other
+values with their type and a short value. Enter on a name opens it: a frame in the
+Data tab, a plot in the Plots tab, the help of a function, class or module, and the
+value of anything else (each runs its code in the console: `show(cars)`).
 
 ## Keys
 
@@ -120,8 +165,8 @@ Code runs in a separate process, the kernel, so a long or stuck computation neve
 freezes the workspace. The status line shows whether it is idle or busy, its memory
 and the app's, and the last run time. Ctrl-C interrupts a running block with a
 `KeyboardInterrupt`. F5 restarts the kernel: its names are gone, and plots made
-before stay viewable but can no longer be drawn at a new size or taken back with
-`last()`. A kernel that dies (a crash, `os._exit`) is restarted on its own; one that
+before stay viewable; with the session kept (the default), the new kernel draws them
+again at a new size and `last()` works on them. A kernel that dies (a crash, `os._exit`) is restarted on its own; one that
 dies three times in a row while starting is left stopped, with its error output in
 the console, until F5.
 

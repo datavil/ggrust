@@ -163,6 +163,18 @@ class History:
         self._position = len(self.entries)
         self._draft = ""
 
+    def load(self, entries: list[str]) -> None:
+        """Replace the blocks (a history kept from an earlier session) and end any walk.
+
+        Parameters
+        ----------
+        entries : list of str
+            The blocks, oldest first.
+        """
+        self.entries = [entry for entry in entries if entry.strip()]
+        self._position = len(self.entries)
+        self._draft = ""
+
     def previous(self, current: str) -> str | None:
         """Step back; the text being typed is kept as the draft to come back to.
 
@@ -340,6 +352,7 @@ class CodeEditor(TextArea):
         self.match_cursor_bracket = True
         self.run_history = History()
         self._search_saved = ""
+        self.completion_namespace: dict[str, object] | None = None  # ggrust's names when None
 
     # --- helpers ---------------------------------------------------------------
 
@@ -462,7 +475,7 @@ class CodeEditor(TextArea):
             Only refresh an open menu (while typing); never insert.
         """
         menu = self._menu()
-        found = candidates(self.text_before_cursor)
+        found = candidates(self.text_before_cursor, self.completion_namespace)
         if not open_only and len(found) == 1:
             self.accept(found[0])
             return

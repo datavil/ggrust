@@ -13,6 +13,16 @@ plot (the one on screen), which the kernel remembers.
   (``title``, ``text``) and ``done``.
 - ``render`` (``plot``): re-renders a plot it holds, answered by ``plot``, or by
   ``render_error`` (``plot``, ``error``).
+- ``adopt`` (``spec_file``, ``restore``): loads a plot saved by an earlier kernel
+  (a pickle this kernel's app keeps in its session directory), keeps it and renders
+  it, answered by ``plot`` or ``render_error``, both with ``restore`` echoed.
+
+A ``run`` may carry ``filename`` (a script's path: tracebacks name its lines, and
+its folder is importable). Before every ``done`` of a ``run``, and once after
+``ready``, the kernel sends ``variables`` (``items``: the user's names, see
+``variables.describe``). When ``GGRUST_WORKSPACE_SPECS`` names a folder, every new
+plot is also pickled there (when small enough) and its ``plot`` message says where
+(``spec_file``), so the app can have it re-rendered after a restart.
 
 The console's commands (``show``, ``help``, ``last``, ``save``, ``style``,
 ``clear``) send ``table``, ``help``, ``style`` and ``clear`` messages to the app.
@@ -38,6 +48,7 @@ from typing import TYPE_CHECKING, Literal
 from ggrust._pane_repl import dedent_block
 from ggrust._workspace import protocol
 from ggrust._workspace.errors import WorkspaceError
+from ggrust._workspace.variables import Variable, describe, user_names
 
 if TYPE_CHECKING:
     import polars as pl
@@ -50,6 +61,7 @@ if TYPE_CHECKING:
 SCALE = 2.0  # device pixels per layout pixel, as in the current pane
 MAX_TABLE_ROWS = 10_000  # rows of a frame sent to the Data tab
 STYLES = ("dark", "light", "none")
+MAX_SPEC_BYTES = 8 << 20  # a plot whose pickle is larger is not saved for re-rendering
 _SHOW = "__ggrust_show__"
 
 
@@ -66,6 +78,18 @@ class _Worker:
         self.current: int | None = None
         self.running = False  # SIGINT interrupts only while user code runs
         self.sent_plot: int | None = None  # the plot the last render sent
+        self.baseline: dict[str, object] = {}  # the names the console started with
+        self.spec_folder = os.environ.get("GGRUST_WORKSPACE_SPECS") or None
+        self.spec_token = f"{os.environ.get('GGRUST_WORKSPACE_TOKEN', 'kernel')}-{os.getpid()}"
+        self.spec_files: dict[int, str] = {}  # plot index to its pickle
+        # name -> (value, description): a library or user object bound to the same
+        # name as before is not described again (its repr may be slow)
+        self.described: dict[str, tuple[object, Variable]] = {}
+        # a script's plots of its last run, freed when a new run makes its first plot
+        # (the app replaces them the same way)
+        self.script_plots: dict[str, list[int]] = {}
+        self.script_running: str | None = None
+        self.script_new: list[int] | None = None  # this run's plots, once it made one
 
     def interrupt(self, number: int, frame: object) -> None:
         """SIGINT handler: interrupt user code; ignore an interrupt while idle."""
@@ -81,8 +105,11 @@ class _Worker:
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, old)
 
-    def render(self, index: int) -> None:
-        """Render plot ``index`` at the pane's size in its style and send it."""
+    def render(self, index: int, restore: object = None) -> None:
+        """Render plot ``index`` at the pane's size in its style and send it.
+
+        ``restore`` (an adopted plot's id in the app) is echoed in the message.
+        """
         from ggrust._viewer import styled
 
         plot = self.plots[index]
@@ -103,7 +130,10 @@ class _Worker:
             "height": height,
             "style": self.style,
             "render_seconds": time.perf_counter() - start,
+            "spec_file": self.spec_files.get(index),
         }
+        if restore is not None:
+            header["restore"] = restore
         self.send(header, buffer.getvalue())
         self.sent_plot = index
 
@@ -117,16 +147,106 @@ class _Worker:
         """Keep ``plot``, render it and send it to the pane."""
         index = len(self.plots)
         self.plots.append(plot)
+        if self.script_running is not None:
+            if self.script_new is None:  # the run's first plot: free the last run's
+                for old in self.script_plots.get(self.script_running, []):
+                    if 0 <= old < len(self.plots) - 1:
+                        self.plots[old] = None
+                self.script_new = []
+                self.script_plots[self.script_running] = self.script_new
+            self.script_new.append(index)
         try:
+            self.save_spec(index, plot)
             self.render(index)
         except BaseException:
             if self.sent_plot != index:  # an interrupt after the send keeps it
                 self.plots.pop()  # a plot that never reached the app
             raise
 
-    def run(self, code: str) -> None:
-        """Run a block and answer with ``done``."""
+    def save_spec(self, index: int, plot: Plot) -> None:
+        """Pickle ``plot`` into the spec folder, so a later kernel can re-render it.
+
+        Skipped without a spec folder, for a plot that does not pickle (a lambda in
+        it) and for one over ``MAX_SPEC_BYTES``; never raises for those.
+        """
+        import pickle
+
+        if self.spec_folder is None:
+            return
+        try:
+            data = pickle.dumps(plot, protocol=pickle.HIGHEST_PROTOCOL)
+        except Exception:  # not picklable: the PNG is still kept by the app
+            return
+        if len(data) > MAX_SPEC_BYTES:
+            return
+        path = os.path.join(self.spec_folder, f"{self.spec_token}-{index}.pickle")
+        try:
+            with os.fdopen(
+                os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb"
+            ) as file:
+                file.write(data)
+        except OSError:
+            return
+        self.spec_files[index] = path
+
+    def adopt(self, spec_file: str, restore: object) -> None:
+        """Load a plot an earlier kernel pickled, keep it and render it."""
+        import pickle
+
+        try:
+            with open(spec_file, "rb") as file:
+                plot = pickle.load(file)  # our own file in the user's data folder
+            if not _is_plot(plot):
+                raise WorkspaceError(f"{spec_file} holds no plot")
+        except Exception as caught:
+            self.send({"kind": "render_error", "restore": restore, "error": _traceback(caught)})
+            return
+        index = len(self.plots)
+        self.plots.append(plot)
+        self.spec_files[index] = spec_file
+        try:
+            self.render(index, restore)
+        except Exception as caught:
+            self.plots[index] = None
+            self.send(
+                {
+                    "kind": "render_error",
+                    "plot": index,
+                    "restore": restore,
+                    "error": _traceback(caught),
+                }
+            )
+
+    def send_variables(self) -> None:
+        """Send the user's names (``variables``) for the Variables tab and completion."""
+        items: list[Variable] = []
+        described: dict[str, tuple[object, Variable]] = {}
+        try:
+            names = user_names(self.namespace, self.baseline)
+        except Exception:  # a namespace changed by another thread: skip this update
+            return
+        for name in names:
+            value = self.namespace.get(name)
+            cached = self.described.get(name)
+            if (
+                cached is not None
+                and cached[0] is value
+                and type(value).__module__ != "builtins"
+                and cached[1]["kind"] != "plot"
+            ):
+                item = cached[1]
+            else:
+                item = describe(name, value, self.plots)  # ty: ignore[invalid-argument-type]
+            described[name] = (value, item)
+            items.append(item)
+        self.described = described
+        self.send({"kind": "variables", "items": items})
+
+    def run(self, code: str, filename: str | None = None) -> None:
+        """Run a block (or a script, ``filename``) and answer with ``variables`` and ``done``."""
         self.last = None
+        source_name = filename or "<console>"
+        self.script_running, self.script_new = filename, None
         error: str | None = None
         start = time.perf_counter()
         stdout, stderr = sys.stdout, sys.stderr
@@ -134,16 +254,22 @@ class _Worker:
         sys.stderr = _Stream(self, "stderr")
         try:
             self.running = True  # from here on, so Ctrl-C while parsing counts too
-            source = dedent_block(code)
-            module = _show_every_expression(ast.parse(source, "<console>", "exec"))
-            exec(compile(module, "<console>", "exec"), self.namespace)
+            source = code if filename else dedent_block(code)
+            if filename:
+                folder = os.path.dirname(os.path.abspath(filename))
+                if folder not in sys.path:
+                    sys.path.insert(0, folder)  # as ``python script.py`` does
+                self.namespace["__file__"] = filename
+            module = _show_every_expression(ast.parse(source, source_name, "exec"))
+            exec(compile(module, source_name, "exec"), self.namespace)
         except BaseException as caught:  # the user's error, KeyboardInterrupt included
             if isinstance(caught, SystemExit):
                 error = f"SystemExit: {caught.code}"
             else:
-                error = _traceback(caught)
+                error = _traceback(caught, source_name)
         finally:
             self.running = False
+            self.script_running = None
             for stream in (sys.stdout, sys.stderr):
                 stream.flush()
             sys.stdout, sys.stderr = stdout, stderr
@@ -153,6 +279,7 @@ class _Worker:
                 shown = repr(self.last)
             except BaseException as caught:  # a repr that raises, even KeyboardInterrupt
                 shown = f"<repr failed: {type(caught).__name__}: {caught}>"
+        self.send_variables()
         self.send(
             {
                 "kind": "done",
@@ -189,7 +316,9 @@ class _Worker:
         self.namespace[_SHOW] = self.show_value
         exec("from ggrust import *\nfrom ggrust.data import *", self.namespace)
         self.namespace.update(Commands(self).names())
+        self.baseline = dict(self.namespace)
         self.send({"kind": "ready", "pid": os.getpid()})
+        self.send_variables()
         while True:
             try:
                 header, _ = protocol.receive(self.connection)
@@ -212,7 +341,10 @@ class _Worker:
         current = header.get("current")
         self.current = current if isinstance(current, int) else None
         if kind == "run":
-            self.run(str(header.get("code", "")))
+            filename = header.get("filename")
+            self.run(str(header.get("code", "")), filename if isinstance(filename, str) else None)
+        elif kind == "adopt":
+            self.adopt(str(header.get("spec_file", "")), header.get("restore"))
         elif kind == "help":
             self.help_by_name(str(header.get("name", "")))
         elif kind == "render":
@@ -286,7 +418,7 @@ class Commands:
 
         Parameters
         ----------
-        data : PlotSpec, SupPlotsSpec, polars.DataFrame, polars.LazyFrame or pandas.DataFrame
+        data : PlotSpec, SupPlotsSpec, polars DataFrame, LazyFrame or Series, or pandas DataFrame
             What to show. Frames send their first 10,000 rows (a LazyFrame collects
             only those); the table says how many rows there are in all.
         name : str or None, default=None
@@ -305,7 +437,14 @@ class Commands:
         frame.write_ipc(payload)
         title = name or _variable_name(self._worker.namespace, data) or "data"
         nulls = [int(count) for count in nulls_of_all]
-        header: protocol.Header = {"kind": "table", "title": title, "rows": total, "nulls": nulls}
+        variable = _variable_name(self._worker.namespace, data)
+        header: protocol.Header = {
+            "kind": "table",
+            "title": title,
+            "rows": total,
+            "nulls": nulls,
+            "variable": variable,
+        }
         self._worker.send(header, payload.getvalue())
 
     def help(self, target: object) -> None:
@@ -400,6 +539,7 @@ class Commands:
     def clear(self) -> None:
         """Empty the plot history (the plots are freed in the kernel too)."""
         self._worker.plots = [None] * len(self._worker.plots)  # numbers stay valid
+        self._worker.spec_files.clear()  # the app deletes the files
         self._worker.send({"kind": "clear"})
 
 
@@ -466,12 +606,14 @@ def _table(data: object) -> tuple[pl.DataFrame, int, list[int]]:
         return frame, total, list(frame.null_count().row(0))
     if isinstance(data, pl.DataFrame):
         whole = data
+    elif isinstance(data, pl.Series):
+        whole = data.to_frame()
     elif type(data).__module__.startswith("pandas"):
         converted = pl.from_pandas(data)
         whole = converted if isinstance(converted, pl.DataFrame) else converted.to_frame()
     else:
         raise TypeError(
-            "show takes a plot or a data frame (polars DataFrame or LazyFrame, or "
+            "show takes a plot or a data frame (polars DataFrame, LazyFrame or Series, or "
             f"pandas DataFrame), got {type(data).__name__}"
         )
     nulls = list(whole.null_count().row(0)) if whole.width else []
@@ -516,10 +658,28 @@ def _show_every_expression(module: ast.Module) -> ast.Module:
     return ast.fix_missing_locations(ast.Module(body, module.type_ignores))
 
 
-def _traceback(error: BaseException) -> str:
-    """Format ``error`` without the kernel's own frames."""
+def _traceback(error: BaseException, source_name: str = "<console>") -> str:
+    """Format ``error`` with only the frames of the user's code.
+
+    That is the console's, or a script's (``source_name``) and the modules beside it
+    (not installed packages, even in a ``.venv`` there).
+    """
     frames = traceback.extract_tb(error.__traceback__)
-    user = [frame for frame in frames if frame.filename == "<console>"]
+    folder = (
+        os.path.dirname(os.path.abspath(source_name)) + os.sep
+        if source_name != "<console>"
+        else None
+    )
+    user = [
+        frame
+        for frame in frames
+        if frame.filename in ("<console>", source_name)
+        or (
+            folder is not None
+            and os.path.abspath(frame.filename).startswith(folder)
+            and "site-packages" not in frame.filename
+        )
+    ]
     lines = ["Traceback (most recent call last):\n", *traceback.format_list(user)] if user else []
     return "".join(lines + traceback.format_exception_only(error)).rstrip()
 

@@ -1,4 +1,4 @@
-"""The workspace app: a console on the left, Plots, Data and Help tabs on the right.
+"""The workspace app: a console on the left, Plots, Data, Help and Variables tabs on the right.
 
 The console is an output log over a code editor (``editor.CodeEditor``); code runs
 in a separate kernel process (``kernel.Kernel`` running ``worker``), so a hang or
@@ -7,24 +7,31 @@ dies is restarted (three failed starts in a row stop that). The Plots tab shows
 the current plot through Kitty graphics, rendered by the kernel at the tab's pixel
 size and again whenever it changes size; the app keeps the PNGs of the last
 ``KEPT_PNGS`` plots seen and asks the kernel for the others again. ``show(frame)``
-fills the Data tab, ``help(x)`` and F1 the Help tab. This module does not run user
-code itself.
+fills the Data tab (whose keys write quick plots into the console), ``help(x)`` and
+F1 the Help tab; the Variables tab lists the kernel's names after every block, and
+completion sees them. With a data folder, the input history and the plot list
+(PNGs, plus pickled specs so a new kernel can re-render them) survive a restart
+(``session.SessionStore``). ``ggrust run script.py [--watch]`` runs a script in the
+console, again on every save. This module does not run user code itself.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import os
 import subprocess
 import sys
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar, Literal
 
 from rich.rule import Rule
 from rich.syntax import Syntax
+from rich.table import Table
 from rich.text import Text
 from textual import on
 from textual.app import App, ComposeResult, SystemCommand
@@ -35,18 +42,22 @@ from textual.widgets import Button, Footer, Input, RichLog, Static, TabbedConten
 
 from ggrust._pane_repl import _call_at_end, _duration
 from ggrust._workspace import protocol
-from ggrust._workspace.completion import code_before, lookup, word_at
+from ggrust._workspace.completion import KernelName, code_before, kernel_namespace, lookup, word_at
 from ggrust._workspace.editor import CodeEditor, CompletionMenu, HistorySearch
-from ggrust._workspace.errors import KernelStartError
+from ggrust._workspace.errors import KernelStartError, QuickPlotError, ScriptError
 from ggrust._workspace.kernel import Exit, Kernel
+from ggrust._workspace.quick_plots import quick_plot_code
+from ggrust._workspace.session import SessionStore, StoredPlot, data_folder
 from ggrust._workspace.terminal import Style, TerminalInfo, cell_size, probe
-from ggrust._workspace.views import DataView, HelpView, PlotView
+from ggrust._workspace.variables import Variable
+from ggrust._workspace.views import DataView, HelpView, PlotView, VariablesView
 
 KEPT_PNGS = 12  # plots whose PNG the app keeps in memory
 STARTS_BEFORE_GIVING_UP = 3  # kernel starts in a row that die before ``ready``
 _RESIZE_PAUSE = 0.12  # seconds without resize events before re-rendering
+_WATCH_EVERY = 0.25  # seconds between looks at a watched script
 _STYLES: tuple[Style, ...] = ("dark", "light", "none")
-Tab = Literal["plots-tab", "data-tab", "help-tab"]
+Tab = Literal["plots-tab", "data-tab", "help-tab", "variables-tab"]
 DEMO = """\
 print("ggrust workspace demo")
 ggplot(mpg, aes("displ", "hwy", color="class")) + geom_point(size=3)
@@ -56,7 +67,7 @@ ggplot(iris, aes("sepal_length", fill="species")) + geom_density(alpha=0.5)
 """
 
 
-@dataclass
+@dataclass(eq=False)
 class Plot:
     """A plot in the history: where it lives in its kernel and its last PNG.
 
@@ -76,6 +87,17 @@ class Plot:
         The look it was rendered in.
     seen : int
         When it was last on screen (a counter), to drop the oldest PNGs first.
+    spec_file : str or None
+        Its pickled spec, from which any kernel can re-render it; None when there is
+        none (no data folder, or a plot too large to keep).
+    stored : StoredPlot or None
+        Its entry in the session store, when kept between sessions.
+    origin : str or None
+        The script whose run made it (``ggrust run``), else None.
+    script_run : int
+        Which run of that script made it.
+    restore : int or None
+        The id of a pending ``adopt`` request for it (a new kernel taking it on).
     """
 
     number: int
@@ -86,6 +108,11 @@ class Plot:
     height: int
     style: Style
     seen: int = 0
+    spec_file: str | None = None
+    stored: StoredPlot | None = None
+    origin: str | None = None
+    script_run: int = 0
+    restore: int | None = None
 
 
 class Workspace(App[None]):
@@ -98,6 +125,15 @@ class Workspace(App[None]):
         (as in tests).
     demo : bool, default=False
         Run a few example plots at start.
+    data : Path or None, default=None
+        The data folder that keeps the history and the plots between sessions
+        (``session.data_folder()`` in the ``ggrust`` command); nothing is kept when
+        None (as in tests).
+    script : Path or None, default=None
+        A script to run in the console once the kernel is ready (``ggrust run``).
+    watch : bool, default=False
+        Run ``script`` again whenever it is saved; its new plots replace those of
+        its last run.
     """
 
     TITLE = "ggrust workspace"
@@ -124,12 +160,43 @@ class Workspace(App[None]):
         Binding("ctrl+q", "quit", "Quit", priority=True),
     ]
 
-    def __init__(self, terminal: TerminalInfo | None = None, *, demo: bool = False) -> None:
+    def __init__(
+        self,
+        terminal: TerminalInfo | None = None,
+        *,
+        demo: bool = False,
+        data: Path | None = None,
+        script: Path | None = None,
+        watch: bool = False,
+    ) -> None:
         super().__init__()
         self.terminal = terminal or TerminalInfo(kitty=False, style="dark")
         self.demo = demo
         self.style: Style = self.terminal.style
         self.kernel = Kernel(self.handle, self.kernel_exited)
+        self.store: SessionStore | None = None
+        self.store_error: str | None = None
+        if data is not None:
+            try:
+                self.store = SessionStore(data)
+            except OSError as error:
+                self.store_error = f"could not use {data} to keep the session: {error}"
+            else:
+                self.kernel.environment = {
+                    "GGRUST_WORKSPACE_SPECS": str(self.store.plots_folder),
+                    "GGRUST_WORKSPACE_TOKEN": uuid.uuid4().hex[:12],
+                }
+        self.script_path = script.resolve() if script is not None else None
+        self.script_watched = watch and script is not None
+        self.script_runs = 0
+        self.script_stamp: tuple[int, int, int] | None = None
+        self.script_pending: tuple[int, int, int] | None = None
+        self.running_request: protocol.Header | None = None
+        self.replaced_run: tuple[str, int] | None = (
+            None  # the script run whose plots replaced older ones
+        )
+        self.variables: list[Variable] = []
+        self._restores = 0
         self.plots: list[Plot] = []
         self.current = -1
         self.queue: list[protocol.Header] = []
@@ -164,6 +231,8 @@ class Workspace(App[None]):
                     yield DataView(id="data")
                 with TabPane("Help", id="help-tab"):
                     yield HelpView(id="help")
+                with TabPane("Variables", id="variables-tab"):
+                    yield VariablesView(id="variables-view")
         yield Static("", id="status")
         yield Footer()
 
@@ -189,12 +258,114 @@ class Workspace(App[None]):
         self.editor.focus()
         self.plot_view.message("No plots yet: type a ggplot expression in the console.")
         self.query_one("#flavor", Button).label = self.style
+        self.restore_session()
         if self.demo:
             self.run_code(DEMO)
+        if self.script_path is not None:
+            self.script_stamp = _stamp(self.script_path)
+            self.run_script()
+            if self.script_watched:
+                self.set_interval(_WATCH_EVERY, self.look_at_script)
         await self.kernel.start()
         self.update_status()
         self.set_interval(1.0, self.update_status)
         self.set_interval(2.0, self.measure_memory)
+
+    # --- session -----------------------------------------------------------------
+
+    def restore_session(self) -> None:
+        """Take the history and the plots kept by an earlier session."""
+        if self.store_error:
+            self.write_error(self.store_error)
+        if self.store is None:
+            return
+        self.editor.run_history.load(self.store.load_history())
+        for stored in self.store.load_plots():
+            self.plots.append(
+                Plot(
+                    stored.number,
+                    -1,
+                    0,  # no kernel's: re-rendered by adoption, or shown as it was
+                    None,
+                    stored.width,
+                    stored.height,
+                    stored.style,
+                    spec_file=self.store.spec_path(stored),
+                    stored=stored,
+                )
+            )
+        if self.plots:
+            self.current = len(self.plots) - 1
+            self.show_current()
+        entries = len(self.editor.run_history.entries)
+        if self.plots or entries:
+            self.log_view.write(
+                Text(
+                    f"↳ from the last session: {len(self.plots)} plots (F2/F3), "
+                    f"{entries} history entries (↑, Ctrl-R)",
+                    style="dim",
+                )
+            )
+
+    def save_history(self) -> None:
+        """Write the input history to the session store (when there is one)."""
+        if self.store is not None:
+            with contextlib.suppress(OSError):
+                self.store.save_history(self.editor.run_history.entries)
+
+    # --- scripts -----------------------------------------------------------------
+
+    def run_script(self) -> None:
+        """Run the script (``ggrust run``) in the console; a run still queued gets the new text."""
+        path = self.script_path
+        if path is None:
+            return
+        try:
+            code = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            self.write_error(f"{ScriptError.__name__}: cannot read {path}: {error}")
+            return
+        for request in self.queue:
+            if request.get("filename") == str(path):
+                request["code"] = code  # saved again before its run started
+                return
+        if self.gave_up:
+            self.write_error("the kernel is not running; press F5 to start it")
+            self.script_stamp = None  # run it once the kernel is back
+            return
+        self.script_runs += 1
+        self.log_view.write(
+            Rule(
+                Text(f" ▶ {path.name} · run {self.script_runs} ", style="bold cyan"),
+                align="left",
+                style="dim",
+            ),
+            expand=True,
+        )
+        self.queue.append(
+            {"kind": "run", "code": code, "filename": str(path), "script_run": self.script_runs}
+        )
+        self.send_next()
+
+    def drop_queue(self) -> None:
+        """Drop the queued requests; a watched script queued runs again on the next look."""
+        if any(request.get("filename") for request in self.queue):
+            self.script_stamp = None
+        self.queue.clear()
+
+    def look_at_script(self) -> None:
+        """Run the watched script again once a save has settled (two looks agree)."""
+        if self.script_path is None:
+            return
+        stamp = _stamp(self.script_path)
+        if stamp is None or stamp == self.script_stamp:
+            self.script_pending = None
+            return
+        if stamp != self.script_pending:
+            self.script_pending = stamp  # still being written, perhaps: look again
+            return
+        self.script_stamp, self.script_pending = stamp, None
+        self.run_script()
 
     def get_system_commands(self, screen: Screen) -> list[SystemCommand]:
         """Add the workspace's actions to the command palette (Ctrl-P)."""
@@ -216,6 +387,8 @@ class Workspace(App[None]):
     def kernel_exited(self, exit: Exit) -> None:
         """Log how the kernel ended; restart it unless it keeps dying at start."""
         self.events.append({"kind": "exit", "code": exit.code, "expected": exit.expected})
+        if exit.generation == self.kernel.generation:
+            self.running_request = None
         if exit.expected or self.quitting:
             return
         if exit.ready:
@@ -224,7 +397,7 @@ class Workspace(App[None]):
             self.failed_starts += 1
         if self.failed_starts >= STARTS_BEFORE_GIVING_UP:
             self.gave_up = True
-            self.queue.clear()
+            self.drop_queue()
             error = KernelStartError(
                 f"the kernel died {self.failed_starts} times while starting (exit code "
                 f"{exit.code}); press F5 to try again"
@@ -267,6 +440,11 @@ class Workspace(App[None]):
             self.got_plot(header, payload, generation)
         elif kind == "render_error":
             self._render_asked = None
+            restore = header.get("restore")
+            if restore is not None:  # a kept plot no kernel can load: show its PNG as it is
+                for plot in self.plots:
+                    if plot.restore == restore:
+                        plot.restore, plot.spec_file = None, None
             self.write_error(f"could not re-render the plot:\n{header.get('error')}")
         elif kind == "done":
             self.got_done(header)
@@ -284,8 +462,12 @@ class Workspace(App[None]):
             self.plots.clear()
             self.current = -1
             self.plot_view.image.clear()
+            if self.store is not None:
+                self.store.clear()
             self.show_current()
             self.log_view.write(Text("↳ plot history cleared", style="dim"))
+        elif kind == "variables":
+            self.got_variables(header)
 
     def got_plot(self, header: protocol.Header, payload: bytes, generation: int) -> None:
         """Keep a new plot, or the new PNG of one the history has."""
@@ -293,6 +475,19 @@ class Workspace(App[None]):
         width, height = int(header["width"]), int(header["height"])  # ty: ignore[invalid-argument-type]
         style = str(header.get("style", self.style))
         self.last_render = float(header.get("render_seconds", 0.0))  # ty: ignore[invalid-argument-type]
+        restore = header.get("restore")
+        if restore is not None:  # a kept plot this kernel took on
+            adopted = next((p for p in self.plots if p.restore == restore), None)
+            if adopted is not None:
+                adopted.index, adopted.generation, adopted.restore = index, generation, None
+                adopted.png, adopted.width, adopted.height = payload, width, height
+                adopted.style = style  # ty: ignore[invalid-assignment]
+            self._render_asked = None
+            self.drop_old_pngs()
+            self.show_current()
+            return
+        spec_file = header.get("spec_file")
+        spec_file = spec_file if isinstance(spec_file, str) else None
         known = next(
             (
                 n
@@ -302,8 +497,14 @@ class Workspace(App[None]):
             None,
         )
         if known is None:
-            number = self.plots[-1].number + 1 if self.plots else 1
-            self.plots.append(Plot(number, index, generation, payload, width, height, style))  # ty: ignore[invalid-argument-type]
+            origin, script_run = self.replace_script_plots()
+            number = max((p.number for p in self.plots), default=0) + 1
+            plot = Plot(number, index, generation, payload, width, height, style)  # ty: ignore[invalid-argument-type]
+            plot.spec_file, plot.origin, plot.script_run = spec_file, origin, script_run
+            if self.store is not None:
+                plot.stored = self.store.add_plot(number, payload, width, height, style, spec_file)  # ty: ignore[invalid-argument-type]
+                self.forget_dropped_plots()
+            self.plots.append(plot)
             self.current = len(self.plots) - 1
             self.log_view.write(Text(f"↳ plot {number}", style="dim"))
             self.show_tab("plots-tab")
@@ -314,9 +515,53 @@ class Workspace(App[None]):
         self.drop_old_pngs()
         self.show_current()
 
+    def replace_script_plots(self) -> tuple[str | None, int]:
+        """For a new plot of a script run, drop the plots of that script's earlier runs.
+
+        Returns
+        -------
+        tuple of (str or None, int)
+            The script and run that make the plot; ``(None, 0)`` for console code.
+        """
+        request = self.running_request or {}
+        origin = request.get("filename")
+        if not isinstance(origin, str):
+            return None, 0
+        script_run = int(request.get("script_run", 0))  # ty: ignore[invalid-argument-type]
+        if self.replaced_run != (origin, script_run):
+            self.replaced_run = (origin, script_run)
+            old = [p for p in self.plots if p.origin == origin and p.script_run < script_run]
+            if old:
+                doomed = {id(p) for p in old}
+                self.plots = [p for p in self.plots if id(p) not in doomed]
+                if self.store is not None:
+                    self.store.remove([p.stored for p in old if p.stored is not None])
+        return origin, script_run
+
+    def forget_dropped_plots(self) -> None:
+        """Drop the plots the session store no longer keeps (past its bounds)."""
+        if self.store is None:
+            return
+        kept = {id(stored) for stored in self.store.plots}
+        dropped = [p for p in self.plots if p.stored is not None and id(p.stored) not in kept]
+        for plot in dropped:
+            plot.stored = None  # still in this session; only not kept for the next one
+            plot.spec_file = None  # the store deleted it
+
+    def got_variables(self, header: protocol.Header) -> None:
+        """Show the kernel's names in the Variables tab and let completion see them."""
+        items = header.get("items")
+        self.variables = (
+            [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+        )
+        self.query_one("#variables-view", VariablesView).show(self.variables)
+        with contextlib.suppress(Exception):  # on failure, completion keeps the names it had
+            self.editor.completion_namespace = kernel_namespace(self.variables)
+
     def got_done(self, header: protocol.Header) -> None:
         """Log the end of a block: its value or error, and a divider with its run time."""
         self.kernel.finished()
+        self.running_request = None
         error = header.get("error")
         shown = header.get("repr")
         if shown is not None and not error:
@@ -344,7 +589,9 @@ class Workspace(App[None]):
         title = str(header.get("title", "data"))
         rows = int(header.get("rows", frame.height))  # ty: ignore[invalid-argument-type]
         nulls = [int(count) for count in header.get("nulls", [])]  # ty: ignore[not-iterable]
-        self.query_one("#data", DataView).show(title, frame, rows, nulls)
+        variable = header.get("variable")
+        variable = variable if isinstance(variable, str) else None
+        self.query_one("#data", DataView).show(title, frame, rows, nulls, variable)
         self.show_tab("data-tab")
         self.log_view.write(Text(f"↳ {title} in the Data tab: {rows:,} rows", style="dim"))
 
@@ -368,15 +615,7 @@ class Workspace(App[None]):
             theme="ansi_dark" if self.style != "light" else "ansi_light",
             background_color="default",
         ).highlight(source.rstrip("\n"))
-        echo = Text()
-        for number, line in enumerate(highlighted.split("\n")):
-            echo.append(
-                "\u276f " if number == 0 else "  ", style="bold green" if number == 0 else "dim"
-            )
-            echo.append_text(line)
-            echo.append("\n")
-        echo.rstrip()
-        self.log_view.write(echo)
+        self.log_view.write(echo_of(highlighted), expand=True)
         if self.gave_up:
             self.write_error("the kernel is not running; press F5 to start it")
             return
@@ -388,7 +627,8 @@ class Workspace(App[None]):
         if self.kernel.busy or not self.kernel.ready.is_set() or not self.queue:
             return
         request = self.queue.pop(0)
-        self.kernel.send({**request, **self.pane_state()})
+        if self.kernel.send({**request, **self.pane_state()}) and request.get("kind") == "run":
+            self.running_request = request
         self.update_status()
 
     def pane_state(self) -> protocol.Header:
@@ -402,8 +642,52 @@ class Workspace(App[None]):
 
     @on(CodeEditor.Submitted)
     def submitted(self, message: CodeEditor.Submitted) -> None:
-        """Run the block the editor sent."""
+        """Run the block the editor sent, and keep the history."""
         self.run_code(message.source)
+        self.save_history()
+
+    @on(DataView.QuickPlotAsked)
+    def quick_plot(self, message: DataView.QuickPlotAsked) -> None:
+        """Write the code of a quick plot of the Data tab into the console, and run it."""
+        view = self.query_one("#data", DataView)
+        if view.frame is None:
+            return
+        try:
+            code = quick_plot_code(view.variable, view.frame, message.plot, message.x, message.y)
+        except QuickPlotError as error:
+            self.write_error(f"{type(error).__name__}: {error}")
+            return
+        self.editor.run_history.add(code)  # ↑ brings it back to edit
+        self.save_history()
+        self.run_code(code)
+
+    @on(VariablesView.Opened)
+    def variable_opened(self, message: VariablesView.Opened) -> None:
+        """Enter in the Variables tab: a frame to Data, a plot to Plots, help for code."""
+        item = message.variable
+        name, kind = item["name"], item["kind"]
+        if kind == "plot":
+            index = item.get("plot")
+            found = next(
+                (
+                    n
+                    for n, p in enumerate(self.plots)
+                    if p.index == index and p.generation == self.kernel.generation
+                ),
+                None,
+            )
+            if index is not None and found is not None:
+                self.current = found
+                self.show_tab("plots-tab")
+                self.show_current()
+                return
+            self.run_code(f"show({name})")
+        elif kind == "frame":
+            self.run_code(f"show({name})")
+        elif kind in ("module", "function", "class"):
+            self.run_code(f"help({name})")
+        else:
+            self.run_code(name)
 
     @on(Input.Changed, "#search")
     def search_changed(self, message: Input.Changed) -> None:
@@ -423,7 +707,7 @@ class Workspace(App[None]):
     def action_interrupt(self) -> None:
         """Ctrl-C: interrupt a running block, else copy a selection, else empty the editor."""
         if self.kernel.interrupt():
-            self.queue.clear()
+            self.drop_queue()
             self.events.append({"kind": "interrupt"})
             return
         editor = self.editor
@@ -436,10 +720,11 @@ class Workspace(App[None]):
 
     async def action_restart(self) -> None:
         """F5: stop the kernel and start a new one (its names are gone)."""
-        self.queue.clear()
+        self.drop_queue()
         self.failed_starts = 0
         self.gave_up = False
         self._render_asked = None
+        self.running_request = None
         await self.kernel.restart()
         self.log_view.write(
             Rule(
@@ -490,8 +775,11 @@ class Workspace(App[None]):
         plot.seen = self._seen
         view.label(f"plot {plot.number}  ({self.current + 1}/{len(self.plots)})")
         alive = plot.generation == self.kernel.generation
+        if plot.png is None and plot.stored is not None and self.store is not None:
+            plot.png = self.store.png(plot.stored)  # dropped from memory, kept on disk
+        renderable = alive or plot.spec_file is not None
         if plot.png is None:
-            if alive:
+            if renderable:
                 view.message(f"drawing plot {plot.number}…")
                 self.ask_render()
             else:
@@ -504,17 +792,28 @@ class Workspace(App[None]):
             view.message(self._no_graphics_text(plot.number))
         else:
             start = time.perf_counter()
-            cell_width, cell_height = cell_size()
-            columns = round(plot.width / cell_width)
-            rows = round(plot.height / cell_height)
+            columns, rows = self.cells_for(plot)
             view.message(None)
             key = (plot.generation, plot.index, plot.width, plot.height, plot.style)
             sent = view.image.show(plot.png, columns, rows, key=key)
             self.events.append(
                 {"kind": "display", "sent": sent, "seconds": time.perf_counter() - start}
             )
-        if alive and ((plot.width, plot.height) != self.pane_pixels() or plot.style != self.style):
+        if renderable and (
+            (plot.width, plot.height) != self.pane_pixels() or plot.style != self.style
+        ):
             self.ask_render()
+
+    def cells_for(self, plot: Plot) -> tuple[int, int]:
+        """Return the cells ``plot``'s PNG covers: its size, shrunk to fit the plot area."""
+        cell_width, cell_height = cell_size()
+        columns = plot.width / cell_width
+        rows = plot.height / cell_height
+        area = self.plot_view.area
+        if columns and rows and area.width and area.height:
+            shrink = min(1.0, area.width / columns, area.height / rows)
+            columns, rows = columns * shrink, rows * shrink
+        return max(round(columns), 1), max(round(rows), 1)
 
     def _no_graphics_text(self, number: int | None = None) -> str:
         what = f"Plot {number} is ready" if number else "Plots will be drawn"
@@ -532,14 +831,33 @@ class Workspace(App[None]):
         ):
             return
         plot = self.plots[self.current]
-        if plot.generation != self.kernel.generation:
-            return  # the kernel that made it is gone
+        alive = plot.generation == self.kernel.generation
+        if not alive and plot.spec_file is None:
+            return  # the kernel that made it is gone, and nothing to re-render it from
         width, height = self.pane_pixels()
         if plot.png is not None and (plot.width, plot.height, plot.style) == (
             width,
             height,
             self.style,
         ):
+            return
+        if not alive:  # a new kernel takes it on from its pickled spec
+            if plot.restore is None:
+                self._restores += 1
+                plot.restore = self._restores
+            wanted = (-1, plot.restore, width, height, self.style)
+            if self._render_asked == wanted:
+                return
+            self._render_asked = wanted
+            self.events.append({"kind": "ask_adopt", "width": width, "height": height})
+            self.kernel.send(
+                {
+                    "kind": "adopt",
+                    "spec_file": plot.spec_file,
+                    "restore": plot.restore,
+                    **self.pane_state(),
+                }
+            )
             return
         wanted = (plot.generation, plot.index, width, height, self.style)
         if self._render_asked == wanted:
@@ -622,8 +940,8 @@ class Workspace(App[None]):
                 "F1 shows the help of the name under the cursor; the cursor is on none"
             )
             return
-        target = lookup(word)
-        if target is not None:
+        target = lookup(word, self.editor.completion_namespace)
+        if target is not None and not isinstance(target, KernelName):
             title, text = help_text(target)
             self.query_one("#help", HelpView).show(title, text)
             self.show_tab("help-tab")
@@ -699,6 +1017,39 @@ class Workspace(App[None]):
         self.kernel.stop()
 
 
+def _stamp(path: Path) -> tuple[int, int, int] | None:
+    """Return a file's change stamp (modification time, size, inode); None when missing."""
+    try:
+        status = path.stat()
+    except OSError:
+        return None
+    return status.st_mtime_ns, status.st_size, status.st_ino
+
+
+def echo_of(highlighted: Text) -> Table:
+    r"""Return the echo of a block: a prompt column and the code, wrapped inside its column.
+
+    A long line wraps under its own start (not at column 0), as in an editor.
+
+    Parameters
+    ----------
+    highlighted : Text
+        The block, highlighted, lines split by ``\n``.
+
+    Returns
+    -------
+    Table
+        A two-column grid: the prompt (then blanks) and one row per line.
+    """
+    grid = Table.grid(expand=True)
+    grid.add_column(width=2, no_wrap=True)
+    grid.add_column(ratio=1, overflow="fold")
+    for number, line in enumerate(highlighted.split("\n")):
+        prompt = Text("\u276f ", style="bold green") if number == 0 else Text("  ")
+        grid.add_row(prompt, line)
+    return grid
+
+
 def rss_megabytes(pids: list[int]) -> dict[int, float]:
     """Return the resident memory of ``pids`` in MB (``ps``; empty when it fails).
 
@@ -730,14 +1081,62 @@ def rss_megabytes(pids: list[int]) -> dict[int, float]:
     return found
 
 
+def script_argument(arguments: list[str]) -> tuple[Path, bool]:
+    """Read ``run SCRIPT [--watch]`` and check the script.
+
+    Parameters
+    ----------
+    arguments : list of str
+        The arguments after ``ggrust``, starting with ``run``.
+
+    Returns
+    -------
+    tuple of (Path, bool)
+        The script and whether to watch it.
+
+    Raises
+    ------
+    ScriptError
+        When there is no script, more than one, an unknown option, or the path is
+        not a readable file.
+    """
+    rest = arguments[1:]
+    watch = "--watch" in rest
+    paths = [argument for argument in rest if argument != "--watch"]
+    unknown = [argument for argument in paths if argument.startswith("-")]
+    if unknown:
+        raise ScriptError(
+            f"unknown option {unknown[0]!r} for ggrust run; the one option is --watch"
+        )
+    if len(paths) != 1:
+        raise ScriptError("ggrust run takes one script: ggrust run script.py [--watch]")
+    path = Path(paths[0]).expanduser()
+    if not path.is_file():
+        what = "a folder" if path.is_dir() else "missing"
+        raise ScriptError(f"cannot run {str(path)!r}: it is {what}; give the path of a .py file")
+    if not os.access(path, os.R_OK):
+        raise ScriptError(f"cannot run {str(path)!r}: it is not readable")
+    return path, watch
+
+
 def main(arguments: list[str] | None = None) -> None:
     """Run the workspace in this terminal.
 
     Parameters
     ----------
     arguments : list of str or None, default=None
-        ``--demo`` runs a few example plots; ``sys.argv[1:]`` when None.
+        ``--demo`` runs a few example plots; ``run script.py [--watch]`` runs a
+        script in the console (again on every save with ``--watch``);
+        ``sys.argv[1:]`` when None.
+
+    Raises
+    ------
+    ScriptError
+        When ``run`` is given no readable script.
     """
     arguments = sys.argv[1:] if arguments is None else arguments
+    script, watch = script_argument(arguments) if arguments[:1] == ["run"] else (None, False)
     terminal = probe()
-    Workspace(terminal, demo="--demo" in arguments).run()
+    Workspace(
+        terminal, demo="--demo" in arguments, data=data_folder(), script=script, watch=watch
+    ).run()

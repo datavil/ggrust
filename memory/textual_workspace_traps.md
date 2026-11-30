@@ -15,3 +15,7 @@ App-level keys that must work everywhere need `priority=True`.
 the MRO, so a subclass's `on_mount` does not replace the base one. Use pilot +
 `app.save_screenshot()` and render the SVG with Chrome (Playwright `channel="chrome"`, drop
 `@font-face`) to look at layouts headlessly.
+
+**Also (W2):** `DOMNode.watch` is a Textual method (reactive watchers, `watch_<name>`
+too): name a flag `script_watched`, not `watch`. Before adding any attribute to an
+`App`/`Widget` subclass, grep `textual/` for `def <name>` as well as `self.<name>`.

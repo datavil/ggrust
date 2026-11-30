@@ -261,3 +261,84 @@ default `min_width=78` cropped narrow logs (now 20, rules expand).
 
 Ghostty's OSC 11 `rgba:` reply falls back to dark; completion does not see kernel
 names; continuation lines of the echo wrap to column 0.
+
+## W2 results (2026-11-30)
+
+`TERMINAL_VERSION` is 0.3.0. New modules: `variables.py` (describe the kernel's
+names), `quick_plots.py` (code of a quick plot), `session.py` (what survives a
+restart).
+
+### What was built (ideas 7-10)
+
+7. Variables tab: after every block (and after `ready`) the kernel sends
+   `variables`: the names the user made or rebound (not those of the star imports,
+   unless rebound), at most 500, each with kind (frame, plot, module, function,
+   class, value), type and a bounded summary (shape, geoms, signature, `reprlib`).
+   Enter: a frame runs `show(name)`, a plot already in the history is switched to
+   (else `show(name)`), code objects run `help(name)`, values run `name`.
+8. Quick plots: the Data table's cursor picks a column; `h` histogram, `d` density,
+   `b` bar (flipped above 8 levels), `s` on x then `s` on y for a scatter. The code
+   (`ggplot(mpg, aes("hwy")) + geom_histogram()`) is added to the history and run
+   in the console. Type checks raise `QuickPlotError` with the key to use instead;
+   frames without a name in the console are refused (the kernel now says the
+   frame's variable name in `table`).
+9. `ggrust run script.py [--watch]` opens the **full app** (decided: the console
+   shows errors and the Variables tab the script's names; a plots-only view would
+   be a second layout for little gain). The script runs in the console's namespace
+   with its own file name (tracebacks show its lines, its folder is importable).
+   `--watch` polls the file (0.25 s, a save must settle over two looks); a save
+   while a run is queued updates that run's code; the first new plot of a run
+   replaces the plots of the script's earlier runs, so a failing save keeps the
+   last plots. Bad arguments raise `ScriptError` (`ggrust: ScriptError: ...`).
+10. Session persistence (`SessionStore`, per-user data folder, mode 0700,
+    `GGRUST_WORKSPACE_DATA` overrides): history (1,000 blocks, each at most 20,000
+    characters) and plots (50, 200 MB: the PNG plus the plot pickled by the kernel,
+    when under 8 MB). Writes are atomic renames; unreadable or odd index entries
+    are skipped (bare file names only); unreferenced files go after a day. Kept
+    plots come back as generation 0; when shown, the kernel `adopt`s the pickle
+    and re-renders at the pane's size, after which `last()` works. The same path
+    re-renders plots of a kernel stopped by F5 (W1 could not). PNGs larger than
+    the pane are shrunk to fit while the re-render is on its way.
+
+### W1 gaps closed
+
+- Completion sees kernel names: `kernel_namespace` turns `variables` into stand-ins
+  (`KernelName`) whose doc line is the summary; their attributes come from their
+  type when the app has the type's module loaded (`mpg.fil` gives `filter(`, with
+  `self` dropped from keywords); modules the app has loaded are themselves. F1 on a
+  kernel name asks the kernel.
+- OSC 11 replies in `rgba:R/G/B/A` form are parsed too. Checked in Ghostty (dark
+  theme): it replied `rgb:2929/2a2a/3030`, read as dark, so the W1 report may have
+  come from another setup; a light Ghostty theme is still to be checked by the user.
+- The echo is a two-column grid, so wrapped lines stay under the code.
+
+### Bugs found by the bug-hunters (fixed, with tests)
+
+Kernel and session: one object `describe` could not handle (a class with
+`__module__ = None`, a raising `__signature__`) dropped every name for the rest of
+the session (now each name is described on its own and `describe` never raises); a
+junk `plots/index.json` field (`"png": 5`, `"spec": "index.json"`) crashed the app
+at start (every field is checked now); Ctrl-C or F5 lost a queued `--watch` re-run
+(the script runs again on the next look); `reprlib` sorted whole sets after every
+block (1 s for 3M strings; sets now show their size), and slow custom reprs ran
+again each block (library and user objects bound to the same name reuse their
+description); tracebacks of a script hid the frames of modules beside it (kept now,
+installed packages still hidden); the kernel kept every replaced `--watch` plot
+(freed when the new run's first plot comes); a data folder owned by another user
+is refused (its pickles would be loaded).
+UI: Enter on a polars Series in Variables failed (`show` takes a Series now); a
+classmethod of a kernel name lost its `(`; a kernel value of a type the app lacks
+offered the stand-in's own members; a user function named `geom_*` got aesthetic
+keywords; a frame named `aes` (or `ggplot`, the geom, `coord_flip`) wrote broken
+quick-plot code (refused, with a hint to rebind).
+
+### Known gaps (later, or on request)
+
+- The Data tab keeps the frame it showed; if its name is rebound, a quick plot uses
+  the new object (the column check was on the old one). Aliases (`m = mpg;
+  show(m)`) show the first name bound to the frame.
+- `--watch` re-runs in the console's namespace: names of deleted lines stay, and
+  edited helper modules stay imported (as with `%run -i`).
+- Plots restored from an earlier session are not replaced by a watched script's
+  new run.
+- Typed checks in Ghostty are the user's (Ghostty is click-only for agents).

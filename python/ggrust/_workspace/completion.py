@@ -4,9 +4,13 @@ Completes keyword arguments of the call being typed (``geom_point(si`` gives
 ``size=``) and names (``geom_po`` gives ``geom_point(``), each with one line of
 documentation: the parameter's line from the NumPy docstring, or the object's
 summary. Reuses the classic REPL's completer (``ggrust._pane_repl._Completer``).
-Runs in the app, over a namespace of ``from ggrust import *`` and
-``from ggrust.data import *``, so it never waits for the kernel; names the user
-made in the kernel are not seen here. This module has no UI.
+Runs in the app, so it never waits for the kernel: over a namespace of
+``from ggrust import *`` and ``from ggrust.data import *``, plus the names the user
+made in the kernel (``kernel_namespace``, from the kernel's ``variables``), which
+stand in as ``KernelName`` objects: their summary is their documentation line, and
+their attributes are those of their type when the app has the type's module loaded
+(``mpg.fil`` completes ``filter(``). Modules the app has loaded too are themselves.
+This module has no UI.
 """
 
 from __future__ import annotations
@@ -14,10 +18,14 @@ from __future__ import annotations
 import inspect
 import keyword
 import re
+import sys
+import types
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cache
 
 from ggrust._pane_repl import _call_at_end, _Completer, _typed_keywords
+from ggrust._workspace.variables import Variable
 
 _FRAGMENT = re.compile(r"[^\W\d][\w.]*$|$")
 _WORD_CHARACTER = re.compile(r"[\w.]")
@@ -59,6 +67,114 @@ def ggrust_namespace() -> dict[str, object]:
     namespace: dict[str, object] = {"__name__": "__ggrust_completion__"}
     exec("from ggrust import *\nfrom ggrust.data import *", namespace)
     return namespace
+
+
+class KernelName:
+    """A name made in the kernel, standing in for its value in the app's completion.
+
+    Parameters
+    ----------
+    detail : str
+        Its documentation line (type and summary).
+    value_type : type or None
+        Its value's type when the app has it (its attributes complete), else None.
+    """
+
+    def __init__(self, detail: str, value_type: type | None) -> None:
+        self.__doc__ = detail
+        self.value_type = value_type
+
+    def __dir__(self) -> list[str]:
+        return dir(self.value_type) if self.value_type is not None else []
+
+    def __getattr__(self, name: str) -> object:
+        value_type = self.__dict__.get("value_type")
+        if value_type is None or name.startswith("__"):
+            raise AttributeError(name)
+        found = inspect.getattr_static(value_type, name, None)
+        if found is None:
+            raise AttributeError(name)
+        if isinstance(found, classmethod | staticmethod):
+            return found.__func__  # callable, so completion adds ``(``
+        return found
+
+    def __repr__(self) -> str:
+        return f"<kernel name: {self.__doc__}>"
+
+
+class KernelFunction(KernelName):
+    """A kernel name that is callable (a function or class): completion adds ``(``."""
+
+    def __call__(self, *arguments: object, **keywords: object) -> None:
+        raise TypeError("a stand-in for a name of the kernel cannot be called")
+
+
+def kernel_namespace(items: Iterable[Variable]) -> dict[str, object]:
+    """Return ggrust's namespace plus the kernel's names ``items`` (which win).
+
+    Parameters
+    ----------
+    items : iterable of Variable
+        The kernel's ``variables``.
+
+    Returns
+    -------
+    dict of str to object
+        A new namespace for ``candidates`` and ``lookup``.
+    """
+    namespace = dict(ggrust_namespace())
+    for item in items:
+        name = item.get("name")
+        if not isinstance(name, str) or not name.isidentifier():
+            continue
+        module = item.get("module")
+        if item.get("kind") == "module" and isinstance(module, str) and module in sys.modules:
+            namespace[name] = sys.modules[module]  # loaded in the app too: complete it
+            continue
+        detail = f"{item.get('type', '')} · {item.get('summary', '')}".strip(" ·")
+        if item.get("callable"):
+            namespace[name] = KernelFunction(detail, None)
+        else:
+            namespace[name] = KernelName(
+                detail, _loaded_type(item.get("type_module"), item.get("type_name"))
+            )
+    return namespace
+
+
+def _loaded_type(module: object, qualname: object) -> type | None:
+    """Return the type ``module.qualname`` when the app has its module loaded (not ``__main__``)."""
+    if not isinstance(module, str) or not isinstance(qualname, str) or module == "__main__":
+        return None
+    found: object = sys.modules.get(module)
+    try:
+        for part in qualname.split("."):
+            found = getattr(found, part, None) if found is not None else None
+    except Exception:  # a module whose ``__getattr__`` raises something else
+        return None
+    return found if isinstance(found, type) else None
+
+
+class _NamespaceCompleter(_Completer):
+    """The classic completer, with ``KernelName`` attributes looked up on their type."""
+
+    def lookup(self, dotted: str) -> object | None:
+        head, _, rest = dotted.partition(".")
+        stand_in = self.namespace_.get(head)
+        if not rest or not isinstance(stand_in, KernelName):
+            return super().lookup(dotted)
+        if stand_in.value_type is None:
+            return None
+        first, _, deeper = rest.partition(".")
+        target = inspect.getattr_static(stand_in.value_type, first, None)
+        if deeper or target is None:
+            return None  # one level: the value's own attributes
+        if isinstance(target, staticmethod):
+            return target.__func__
+        if isinstance(target, classmethod):
+            return types.MethodType(target.__func__, stand_in.value_type)
+        if isinstance(target, types.FunctionType):
+            return types.MethodType(target, stand_in)  # so ``self`` is not offered
+        return target
 
 
 def code_before(text: str) -> str | None:
@@ -238,12 +354,16 @@ def candidates(text: str, namespace: dict[str, object] | None = None) -> list[Ca
     if cleaned is None:
         return []  # inside a string or a comment
     typed = fragment(cleaned)
+    head = typed.split(".", 1)[0]
+    stand_in = namespace.get(head)
+    if "." in typed and isinstance(stand_in, KernelName) and stand_in.value_type is None:
+        return []  # a kernel value of a type the app does not have: nothing to offer
     before = cleaned[: len(cleaned) - len(typed)].rstrip()
     after_equals = before.endswith("=") and not before.endswith(("==", "<=", ">=", "!="))
     if after_equals and not typed:
         return []  # a value comes next, not a keyword
     # after ``name=`` only names complete: the completer sees no open call
-    completer = _Completer(namespace, lambda: "" if after_equals else cleaned)
+    completer = _NamespaceCompleter(namespace, lambda: "" if after_equals else cleaned)
     try:
         matches: list[str] = []
         while (match := completer.complete(typed, len(matches))) is not None:
@@ -286,6 +406,8 @@ def candidates(text: str, namespace: dict[str, object] | None = None) -> list[Ca
 def _takes_aesthetics(name: str, target: object) -> bool:
     """Whether ``target`` (called as ``name``) takes aesthetics through ``**kwargs``."""
     short = name.rsplit(".", 1)[-1]
+    if isinstance(target, KernelName):
+        return False  # a user's own function, even if named ``geom_mine``
     if not (short == "aes" or short.startswith(("geom_", "stat_"))):
         return False
     try:
@@ -314,6 +436,6 @@ def lookup(name: str, namespace: dict[str, object] | None = None) -> object | No
     if not name:
         return None
     try:
-        return _Completer(namespace, lambda: "").lookup(name)
+        return _NamespaceCompleter(namespace, lambda: "").lookup(name)
     except Exception:  # a lookup must never raise
         return None

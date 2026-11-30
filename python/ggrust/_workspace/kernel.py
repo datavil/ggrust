@@ -77,6 +77,8 @@ class Kernel:
         Set once the current worker said ``ready``.
     command : list of str
         How to start a worker; the socket's file descriptor is added at the end.
+    environment : dict of str to str
+        Variables added to the worker's environment (each start reads them again).
     """
 
     def __init__(self, on_message: OnMessage, on_exit: OnExit) -> None:
@@ -89,6 +91,7 @@ class Kernel:
         self.ready = asyncio.Event()
         self.started_at = 0.0
         self.command = [sys.executable, "-m", "ggrust._workspace.worker"]
+        self.environment: dict[str, str] = {}
         self._stderr: IO[bytes] | None = None
         self._stopping: set[int] = set()
         self._tasks: set[asyncio.Task[None]] = set()
@@ -102,7 +105,7 @@ class Kernel:
         """Start a new worker and the task that reads its messages."""
         ours, theirs = socket.socketpair()
         self._stderr = tempfile.TemporaryFile()  # noqa: SIM115  # closed when the worker exits
-        environment = dict(os.environ, PYTHONUNBUFFERED="1")
+        environment = dict(os.environ, PYTHONUNBUFFERED="1", **self.environment)
         self.process = subprocess.Popen(
             [*self.command, str(theirs.fileno())],
             pass_fds=(theirs.fileno(),),

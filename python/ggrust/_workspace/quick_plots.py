@@ -10,8 +10,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
-from ggrust._pane_pages import _dtype_name
 from ggrust._workspace.errors import QuickPlotError
+from ggrust._workspace.pane_pages import _dtype_name
 
 if TYPE_CHECKING:
     import polars as pl

@@ -3,7 +3,7 @@
 Completes keyword arguments of the call being typed (``geom_point(si`` gives
 ``size=``) and names (``geom_po`` gives ``geom_point(``), each with one line of
 documentation: the parameter's line from the NumPy docstring, or the object's
-summary. Reuses the classic REPL's completer (``ggrust._pane_repl._Completer``).
+summary. Reuses the classic REPL's completer (``ggrust._workspace.classic.pane_repl._Completer``).
 Runs in the app, so it never waits for the kernel: over a namespace of
 ``from ggrust import *`` and ``from ggrust.data import *``, plus the names the user
 made in the kernel (``kernel_namespace``, from the kernel's ``variables``), which
@@ -24,7 +24,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cache
 
-from ggrust._pane_repl import _call_at_end, _Completer, _typed_keywords
+from ggrust._workspace.classic.pane_repl import _call_at_end, _Completer, _typed_keywords
 from ggrust._workspace.variables import Variable
 
 _FRAGMENT = re.compile(r"[^\W\d][\w.]*$|$")

@@ -110,7 +110,8 @@ result, and embedding Python in a Rust UI couples a user hang to the UI).
 - **W0 spike** (go/no-go): Textual app with an input box, a worker process and a
   plot shown through textual-image in Ghostty. Check placement, resize, scroll,
   redraw speed, tmux behaviour. If textual-image does not hold up, write our own
-  Textual widget on today's Kitty code in `_viewer.py`.
+  Textual widget on today's Kitty code in `_viewer.py` (now
+  `_workspace/classic/viewer.py`).
 - **W1 MVP**: ideas 1-6. `ggrust` opens the new app; the old split stays behind
   `ggrust --classic` until W1 is accepted, then is removed.
 - **W2**: ideas 7-10.
@@ -129,7 +130,8 @@ Each phase: Textual pilot tests, render and inspect, bug-hunter pass, docs in
 ## W0 results (spike, 2026-11-30)
 
 Code: `python/ggrust/_workspace/` (`python -m ggrust._workspace [--demo]`), kept apart
-from the `ggrust` command, `_viewer.py` and `_pane_repl.py`. Extra: `ggrust[workspace]`
+from the `ggrust` command, `_viewer.py` and `_pane_repl.py` (all three moved under
+`_workspace/` in the split's stage 1: `cli.py`, `classic/`). Extra: `ggrust[workspace]`
 (textual, textual-image; also in the dev group so the pilot tests run in `make check`).
 Tests: `tests/test_workspace_app.py` (Textual pilot, about 2 s).
 

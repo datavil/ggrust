@@ -664,7 +664,8 @@ def test_kernel_that_dies_at_start_is_given_up_then_f5_retries() -> None:
 def test_cli_without_textual_falls_back_to_the_classic_workspace(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from ggrust import _cli, _viewer
+    from ggrust._workspace import cli as _cli
+    from ggrust._workspace.classic import viewer as _viewer
 
     calls: list[list[str]] = []
     monkeypatch.setattr(_viewer, "main", lambda arguments=None: calls.append(list(arguments or [])))

@@ -3,13 +3,13 @@
 ``ggrust`` opens the workspace app (``ggrust._workspace``) in the current terminal;
 it needs the ``workspace`` extra (Textual), and without it falls back to the classic
 workspace after saying how to install the extra. ``ggrust --classic`` opens the
-classic one (``ggrust._viewer``: a Ghostty window split into a REPL and a pane).
+classic one (``ggrust._workspace.classic.viewer``: a Ghostty window split into a REPL and a pane).
 ``ggrust run script.py [--watch]`` opens the workspace app with the script run in
 its console (again on every save with ``--watch``); it needs the extra.
 Both need a POSIX terminal and import ``fcntl``, ``termios`` and ``tty`` at the top,
 so this entry point imports them only on macOS and Linux: on Windows ``ggrust``
 exits with a message instead of a traceback. Experimental, versioned on its own
-(``ggrust._viewer.TERMINAL_VERSION``); not part of the public API.
+(``ggrust._workspace.classic.viewer.TERMINAL_VERSION``); not part of the public API.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ def main(arguments: list[str] | None = None) -> None:
     """
     if os.name == "nt" or sys.platform == "win32":
         sys.exit(_WINDOWS_MESSAGE)
-    from ggrust import _viewer
+    from ggrust._workspace.classic import viewer as _viewer
 
     arguments = sys.argv[1:] if arguments is None else arguments
     if arguments in ([], ["--demo"]):

@@ -28,7 +28,7 @@ from textual.widgets import Input, OptionList, TextArea
 from textual.widgets.option_list import Option
 from textual.widgets.text_area import TextAreaTheme
 
-from ggrust._pane_repl import dedent_block
+from ggrust._workspace.classic.pane_repl import dedent_block
 from ggrust._workspace.completion import Candidate, candidates, code_before, fragment
 
 INDENT = "    "

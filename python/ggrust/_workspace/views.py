@@ -8,7 +8,7 @@ frame whose top edge names the plot and whose bottom edge holds its actions
 ``DataView`` shows a polars frame in a ``DataTable`` with each column's type and
 null count in the header, and asks for quick plots of the column under the cursor
 (``h``, ``d``, ``b``, ``s``: ``QuickPlotAsked``); ``HelpView`` lays out a help page
-with the classic pane's formatter (``ggrust._pane_pages.text_lines``) at the tab's
+with the classic pane's formatter (``ggrust._workspace.pane_pages.text_lines``) at the tab's
 width; ``VariablesView`` lists the console's names and posts ``Opened`` on Enter.
 This module keeps no plot history and writes no code: the app does.
 """
@@ -27,9 +27,9 @@ from textual.geometry import Size
 from textual.message import Message
 from textual.widgets import DataTable, Static
 
-from ggrust._pane_pages import _dtype_name, _format_value, text_lines
 from ggrust._workspace.hover import Tooltip
 from ggrust._workspace.kitty_image import KittyImage
+from ggrust._workspace.pane_pages import _dtype_name, _format_value, text_lines
 from ggrust._workspace.quick_plots import KEYS, QuickPlot
 from ggrust._workspace.variables import Variable
 

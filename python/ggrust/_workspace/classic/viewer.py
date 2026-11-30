@@ -1,11 +1,12 @@
 """An RStudio-style plot pane for the terminal.
 
-A viewer process (``python -m ggrust._viewer``) owns a terminal pane and keeps a
-history of pages: plots, rendered to fill the pane (and re-rendered when it is
+A viewer process (``python -m ggrust._workspace.classic.viewer``) owns a terminal
+pane and keeps a history of pages: plots, rendered to fill the pane (and re-rendered when it is
 resized) with the Kitty graphics protocol (Ghostty, Kitty, WezTerm); data tables;
 and help pages. A REPL in another pane talks to it over a Unix socket: each message
 is a pickled ``(protocol, kind, body)`` tuple, and the pane answers with a ``Reply``
-(the page's number, or why it failed). ``ggrust._pane_repl`` is that REPL side.
+(the page's number, or why it failed). ``ggrust._workspace.classic.pane_repl`` is that
+REPL side.
 Left and right arrows (or ``h`` / ``l``) page through the history, up and down (``j``
 / ``k``, space, ``b``) scroll tables and help, ``[`` / ``]`` scroll table columns,
 ``o`` opens a plot in the browser, ``q`` quits.
@@ -56,7 +57,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from ggrust._pane_pages import (
+from ggrust._workspace.classic.terminal import kitty_escape
+from ggrust._workspace.pane_pages import (
     Page,
     _cells,
     _clean_label,
@@ -66,7 +68,6 @@ from ggrust._pane_pages import (
     text_lines,
     visible_columns,
 )
-from ggrust._terminal import kitty_escape
 
 if TYPE_CHECKING:
     import polars as pl
@@ -284,7 +285,7 @@ def _check_same_socket(path: Path, before: os.stat_result) -> None:
 # own bytes, which ``_MAX_REPLY`` caps.
 _REPLY_GLOBALS = frozenset(
     {
-        ("ggrust._viewer", "Reply"),
+        ("ggrust._workspace.classic.viewer", "Reply"),
         ("ggrust.plot.subplots", "SupPlotsLayoutSpec"),
         ("polars.dataframe.frame", "DataFrame"),
         ("polars.series.series", "Series"),
@@ -1337,7 +1338,9 @@ def send(plot: PlotSpec | SupPlotsSpec) -> bool:
 _STARTUP = """\
 from ggrust import *
 from ggrust.data import *
-from ggrust._pane_repl import interact as _interact, names as _names, start as _start
+from ggrust._workspace.classic.pane_repl import (
+    interact as _interact, names as _names, start as _start,
+)
 pane = _start()
 globals().update(_names(pane))  # show, help, last, save, style, size, clear
 del _start, _names
@@ -1373,7 +1376,7 @@ def workspace() -> None:
     startup = _write_private(directory_path / "startup.py", _STARTUP)
     python = shlex.quote(sys.executable)
     repl = _applescript_string(f"{python} -q")
-    pane = _applescript_string(f"{python} -m ggrust._viewer")
+    pane = _applescript_string(f"{python} -m ggrust._workspace.classic.viewer")
     directory = _applescript_string(os.getcwd())
     window_socket = directory_path / f"pane-{secrets.token_hex(4)}.sock"
     shared = [f"GGRUST_VIEWER_SOCKET={window_socket}"]
@@ -1451,9 +1454,10 @@ def main(arguments: list[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
-    # ``python -m ggrust._viewer [style]`` is what the workspace's right pane runs.
-    # Run from the imported module, not this ``__main__`` copy, so the replies it
-    # pickles (``Reply``) name ``ggrust._viewer`` and the REPL can unpickle them.
-    from ggrust import _viewer
+    # ``python -m ggrust._workspace.classic.viewer [style]`` is what the workspace's
+    # right pane runs. Run from the imported module, not this ``__main__`` copy, so the
+    # replies it pickles (``Reply``) name ``ggrust._workspace.classic.viewer`` and the
+    # REPL can unpickle them.
+    from ggrust._workspace.classic import viewer as _viewer
 
     _viewer.main(["pane", *sys.argv[1:]])

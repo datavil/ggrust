@@ -1,6 +1,6 @@
 # Splitting the terminal workspace into its own repo
 
-Status: draft, 2026-11-30. Nothing done yet. Follows [workspace-app.md](workspace-app.md)
+Status: in progress, 2026-11-30. Stage 1 done (uncommitted on the branch). Follows [workspace-app.md](workspace-app.md)
 (W0 to W3, workspace 0.4.0 on `prototype/terminal-graphics`).
 
 ## Goal
@@ -48,7 +48,7 @@ All of those except the first two are terminal code that moves to ggtui anyway. 
 Each stage is one session, one commit, tests green. Stages 1 and 2 are worth doing even
 if the split itself is postponed.
 
-### Stage 1: one package boundary (on the branch)
+### Stage 1: one package boundary (on the branch) [x]
 
 - Move `_viewer`, `_pane_repl`, `_pane_pages`, `_terminal`, `_cli` under
   `python/ggrust/_workspace/` (classic pane as `_workspace/classic/`).
@@ -60,6 +60,21 @@ if the split itself is postponed.
   (`flavor_*`, `theme`). If they need a private helper, list it here before moving on.
 
 Done when: `make check` is green and the boundary test passes.
+
+**Result (2026-11-30):** done. Layout: `_workspace/cli.py` (the `ggrust` command,
+`[project.scripts]` now `ggrust._workspace.cli:main`), `_workspace/pane_pages.py`
+(text and table pages: shared by the app and the classic pane, imports neither, so it
+sits at the top), and `_workspace/classic/` with `viewer.py`, `pane_repl.py` and
+`terminal.py` (the Kitty escape, used only by the classic pane). `pane_repl` stays in
+`classic/` although the app borrows `_Completer`, `_call_at_end`, `_typed_keywords`,
+`_duration` and `dedent_block` from it, because it is the classic REPL and imports
+the classic `viewer`. If decision 2 drops the classic pane, move those helpers out
+first. The same goes for `styled` and `_title` in `classic/viewer.py`. Boundary test:
+`tests/test_workspace_boundary.py` (AST scan, file:line:name on failure; it does not
+see `importlib` or attribute access, and nothing in the workspace uses either).
+`styled()` and `_without_text_colors` use only public API (`as_dict`, `props()`,
+`PlotSpec.duplicate`, `SupPlotsSpec.duplicate`/`figures`/`with_figure`, `flavor_*`,
+`+`), so no private helper is needed. `make check`: 4822 passed.
 
 ### Stage 2: one public function in ggrust (on main)
 
@@ -84,6 +99,10 @@ Done when: released on PyPI with the new function, `cargo test` and pytest green
 - Move `_workspace/` there with history (`git filter-repo --path ...` on a copy of the
   branch), rename imports to `ggtui`, switch to the stage-2 public function.
 - Command: `ggtui` (and `ggtui run script.py [--watch]`).
+- Plot pane hook: the pane takes any object that renders to PNG through a small
+  renderer interface, with ggrust as the built-in renderer (hover only where the
+  renderer gives targets). That leaves room for matplotlib and others later, since
+  ggtui may become general purpose.
 - Tests: `test_workspace_app.py`, the classic pane tests from `test_viewer.py`.
 - **Hover parity test.** It runs `js/ggrust.js` in node today. ggtui pins a copy of
   that file with the ggrust version it came from; the test skips with a clear message
@@ -103,8 +122,9 @@ checked by hand in Ghostty (plots, hover, typed features).
 
 ## Decisions for the user
 
-1. **Name.** `ggtui` for package, repo and command? (Alternatives: `ggrust-workspace`,
-   `ggterm`.)
+1. **Name.** Decided 2026-11-30 by the user: `ggtui` for package, repo and command (free
+   on PyPI and GitHub that day). It is mainly for ggrust but may grow into a
+   general-purpose, RStudio-like terminal workspace.
 2. **The classic pane** (`ggrust --classic`, the Ghostty AppleScript split): move it to
    ggtui, or drop it now that the app replaces it?
 3. **Inline `show()` in a Kitty terminal** (`_terminal.py`): does ggrust itself want a

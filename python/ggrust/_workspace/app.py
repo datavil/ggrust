@@ -54,8 +54,8 @@ from textual.widgets import (
     TextArea,
 )
 
-from ggrust._pane_repl import _call_at_end, _duration
 from ggrust._workspace import protocol
+from ggrust._workspace.classic.pane_repl import _call_at_end, _duration
 from ggrust._workspace.completion import KernelName, code_before, kernel_namespace, lookup, word_at
 from ggrust._workspace.editor import CodeEditor, CompletionMenu, HistorySearch
 from ggrust._workspace.errors import (
@@ -1466,7 +1466,7 @@ class Workspace(App[None]):
 
     def action_help_word(self) -> None:
         """F1: the help page of the name under the editor's cursor."""
-        from ggrust._pane_pages import help_text
+        from ggrust._workspace.pane_pages import help_text
 
         row, column = self.editor.cursor_location
         word = word_at(self.editor.document.get_line(row), column)

@@ -7,7 +7,7 @@ gives the REPL the workspace controls as bare names: ``show``, ``help`` (in the 
 else Python's), ``last``, ``save``, ``style``, ``size`` and ``clear``. These exist only
 in the workspace REPL; nothing is added to ``from ggrust import *``.
 Experimental, part of the terminal workspace (``TERMINAL_VERSION`` in
-``ggrust._viewer``); not part of the public API.
+``ggrust._workspace.classic.viewer``); not part of the public API.
 """
 
 from __future__ import annotations
@@ -29,8 +29,7 @@ import time
 import types
 from typing import TYPE_CHECKING, Literal
 
-from ggrust._pane_pages import help_text
-from ggrust._viewer import (
+from ggrust._workspace.classic.viewer import (
     _MAX_TABLE_ROWS,
     TERMINAL_VERSION,
     PaneError,
@@ -38,6 +37,7 @@ from ggrust._viewer import (
     request,
     size_problem,
 )
+from ggrust._workspace.pane_pages import help_text
 
 if TYPE_CHECKING:
     from collections.abc import Callable

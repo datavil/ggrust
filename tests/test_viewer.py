@@ -1,4 +1,4 @@
-"""The terminal plot pane (``ggrust._viewer``): unit tests and pty-driven runs.
+"""The terminal plot pane (``ggrust._workspace.classic.viewer``): unit tests and pty-driven runs.
 
 The pty tests start a real pane as a child process on a pseudo-terminal, send it
 plots over its socket and read what it writes. A reader thread drains the pty
@@ -30,8 +30,8 @@ if sys.platform == "win32":  # pragma: no cover
 
 import pty
 
-from ggrust import _viewer
-from ggrust._pane_pages import Page
+from ggrust._workspace.classic import viewer as _viewer
+from ggrust._workspace.pane_pages import Page
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -86,7 +86,11 @@ class _Pane:
         if pid == 0:  # child: become the pane
             try:
                 os.chdir(_ROOT)
-                os.execve(sys.executable, [sys.executable, "-m", "ggrust._viewer", "dark"], env)
+                os.execve(
+                    sys.executable,
+                    [sys.executable, "-m", "ggrust._workspace.classic.viewer", "dark"],
+                    env,
+                )
             finally:
                 os._exit(127)
         self.pid, self.fd = pid, fd
@@ -309,14 +313,14 @@ def test_workspace_quotes_python_and_gives_each_window_a_socket(
         _viewer.workspace()
         _viewer.workspace()
         assert "'/opt/my python/bin/python3' -q" in scripts[0]
-        assert "'/opt/my python/bin/python3' -m ggrust._viewer" in scripts[0]
+        assert "'/opt/my python/bin/python3' -m ggrust._workspace.classic.viewer" in scripts[0]
         sockets = [script.split("GGRUST_VIEWER_SOCKET=")[1].split('"')[0] for script in scripts]
         assert sockets[0] != sockets[1]
         assert all(len(path) < 104 for path in sockets)
         assert stat.S_IMODE(runtime.stat().st_mode) == 0o700
         startup = runtime / "startup.py"
         assert stat.S_IMODE(startup.stat().st_mode) == 0o600
-        assert "from ggrust._pane_repl import" in startup.read_text()
+        assert "from ggrust._workspace.classic.pane_repl import" in startup.read_text()
     finally:
         for file in runtime.glob("*"):
             file.unlink()
@@ -473,7 +477,7 @@ def test_request_refuses_a_socket_swapped_after_the_check(
 def test_plot_hook_reports_an_unsafe_socket_in_one_line(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from ggrust import _pane_repl
+    from ggrust._workspace.classic import pane_repl as _pane_repl
 
     def unsafe(kind: str, body: object) -> None:
         raise _viewer.UnsafeSocketError("the socket is not yours")
@@ -550,7 +554,9 @@ def test_replies_only_unpickle_plots_and_plain_values() -> None:
     assert refused is not None and refused.value is None
     assert refused.error is not None and "system, which the REPL does not take" in refused.error
     refused = _viewer._load_reply(pickle.dumps(_viewer.Reply(value=_viewer._Viewer)))
-    assert refused is not None and "ggrust._viewer._Viewer" in (refused.error or "")
+    assert refused is not None and "ggrust._workspace.classic.viewer._Viewer" in (
+        refused.error or ""
+    )
     assert _viewer._load_reply(b"junk") is None
     assert _viewer._load_reply(pickle.dumps(("not", "a reply"))) is None
 
@@ -712,7 +718,7 @@ def test_default_socket_lives_in_a_private_directory(
 def test_pane_without_a_terminal_fails_cleanly() -> None:
     path = _short_socket()
     result = subprocess.run(
-        [sys.executable, "-m", "ggrust._viewer", "dark"],
+        [sys.executable, "-m", "ggrust._workspace.classic.viewer", "dark"],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
@@ -749,7 +755,7 @@ def _request(path: str, kind: str, body: object) -> _viewer.Reply | None:
 
 def test_table_lines_show_names_types_and_rows_within_the_width() -> None:
     import polars as pl
-    from ggrust._pane_pages import table_lines
+    from ggrust._workspace.pane_pages import table_lines
 
     frame = pl.DataFrame({"name": ["a", "bb", None], "value": [2.0, 0.5, 3.25], "n": [1, 2, 3]})
     page = Page("table", "frame", frame=frame, total_rows=3)
@@ -765,7 +771,7 @@ def test_table_lines_show_names_types_and_rows_within_the_width() -> None:
 
 def test_table_columns_scroll_from_left() -> None:
     import polars as pl
-    from ggrust._pane_pages import table_lines, visible_columns
+    from ggrust._workspace.pane_pages import table_lines, visible_columns
 
     frame = pl.DataFrame({f"column_{index}": [index] for index in range(10)})
     page = Page("table", "wide", frame=frame, total_rows=1)
@@ -777,7 +783,7 @@ def test_table_columns_scroll_from_left() -> None:
 
 def test_help_page_reflows_and_styles_a_numpy_docstring() -> None:
     from ggrust import geom_point
-    from ggrust._pane_pages import help_text, text_lines
+    from ggrust._workspace.pane_pages import help_text, text_lines
 
     title, text = help_text(geom_point)
     assert title == "geom_point"
@@ -792,7 +798,7 @@ def test_help_page_reflows_and_styles_a_numpy_docstring() -> None:
 
 
 def test_open_call_finds_the_innermost_open_call() -> None:
-    from ggrust._pane_repl import _open_call
+    from ggrust._workspace.classic.pane_repl import _open_call
 
     assert _open_call("geom_point(") == "geom_point"
     assert _open_call("ggplot(mpg, aes('x', 'y')) + geom_point(size=2, ") == "geom_point"
@@ -803,7 +809,7 @@ def test_open_call_finds_the_innermost_open_call() -> None:
 
 def test_completer_offers_keywords_of_the_open_call() -> None:
     from ggrust import geom_point
-    from ggrust._pane_repl import _Completer
+    from ggrust._workspace.classic.pane_repl import _Completer
 
     namespace: dict[str, object] = {"geom_point": geom_point, "sample": 1}
     line = ""
@@ -880,7 +886,7 @@ def test_pane_replies_with_page_numbers_and_shows_tables_and_help(
 def test_divider_shows_number_failure_and_time_at_full_width(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from ggrust._pane_repl import divider
+    from ggrust._workspace.classic.pane_repl import divider
 
     monkeypatch.setenv("NO_COLOR", "1")
     line = divider(3, 0.24, failed=False, columns=40)
@@ -893,7 +899,7 @@ def test_divider_shows_number_failure_and_time_at_full_width(
 def test_blocks_time_repl_code_only_and_skip_empty_lines(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from ggrust._pane_repl import _Blocks
+    from ggrust._workspace.classic.pane_repl import _Blocks
 
     monkeypatch.setenv("NO_COLOR", "1")
     blocks = _Blocks()
@@ -915,7 +921,7 @@ def test_blocks_time_repl_code_only_and_skip_empty_lines(
 
 def test_column_names_are_cleaned_of_escapes() -> None:
     import polars as pl
-    from ggrust._pane_pages import table_lines
+    from ggrust._workspace.pane_pages import table_lines
 
     frame = pl.DataFrame({"a\x1b]0;pwned\x07b": [1], "c‮d": [2]})
     lines = table_lines(Page("table", "t", frame=frame, total_rows=1), 6, 60)
@@ -925,7 +931,7 @@ def test_column_names_are_cleaned_of_escapes() -> None:
 
 def test_column_widths_are_measured_only_for_columns_on_screen() -> None:
     import polars as pl
-    from ggrust._pane_pages import table_lines
+    from ggrust._workspace.pane_pages import table_lines
 
     frame = pl.DataFrame({f"column{i}": list(range(10_000)) for i in range(200)})
     page = Page("table", "t", frame=frame, total_rows=10_000)
@@ -994,7 +1000,7 @@ def test_a_page_that_fails_to_draw_is_taken_back_and_reported(
     "size", [(float("inf"), 100), (100, float("nan")), (True, 100), (1e9, 1), (10**400, 5)]
 )
 def test_size_refuses_infinite_bool_and_huge_sides(size: tuple[float, float]) -> None:
-    from ggrust._pane_repl import Pane
+    from ggrust._workspace.classic.pane_repl import Pane
 
     viewer = _viewer._Viewer("none")
     with pytest.raises(_viewer.MessageError, match=r"size\(\)"):
@@ -1007,7 +1013,7 @@ def test_size_refuses_infinite_bool_and_huge_sides(size: tuple[float, float]) ->
 
 def test_table_scrolling_stops_with_the_last_row_at_the_bottom() -> None:
     import polars as pl
-    from ggrust._pane_pages import table_rows_on_screen
+    from ggrust._workspace.pane_pages import table_rows_on_screen
 
     viewer = _viewer._Viewer("none")
     viewer.handle("table", ("t", pl.DataFrame({"a": range(200)}), 200))
@@ -1024,7 +1030,7 @@ def test_table_scrolling_stops_with_the_last_row_at_the_bottom() -> None:
 
 
 def test_completer_binds_methods_and_classmethods() -> None:
-    from ggrust._pane_repl import Pane, _Completer, _keywords
+    from ggrust._workspace.classic.pane_repl import Pane, _Completer, _keywords
 
     class Maker:
         @classmethod
@@ -1043,7 +1049,7 @@ def test_completer_binds_methods_and_classmethods() -> None:
 
 def test_show_runs_a_lazy_query_once(monkeypatch: pytest.MonkeyPatch) -> None:
     import polars as pl
-    from ggrust import _pane_repl
+    from ggrust._workspace.classic import pane_repl as _pane_repl
 
     runs: list[int] = []
 
@@ -1066,7 +1072,7 @@ def test_show_runs_a_lazy_query_once(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_open_call_ignores_strings_and_comments_and_typed_keywords_are_not_offered() -> None:
     from ggrust import geom_point
-    from ggrust._pane_repl import _Completer, _open_call
+    from ggrust._workspace.classic.pane_repl import _Completer, _open_call
 
     assert _open_call('geom_point(label="(", s') == "geom_point"
     assert _open_call("geom_point(label=')', ") == "geom_point"
@@ -1083,7 +1089,7 @@ def test_open_call_ignores_strings_and_comments_and_typed_keywords_are_not_offer
 
 
 def test_text_wraps_by_cells_and_narrow_widths_keep_every_character() -> None:
-    from ggrust._pane_pages import _cells, text_lines
+    from ggrust._workspace.pane_pages import _cells, text_lines
 
     text = "sig()\n\n" + "日本語のテキスト " * 6
     for cells in (3, 5, 11, 30):
@@ -1095,7 +1101,7 @@ def test_text_wraps_by_cells_and_narrow_widths_keep_every_character() -> None:
 
 
 def test_emoji_sequences_take_two_cells() -> None:
-    from ggrust._pane_pages import _cells, _cut
+    from ggrust._workspace.pane_pages import _cells, _cut
 
     assert _cells("❤️") == 2  # heart with VS16
     assert _cells("\U0001f1f9\U0001f1f7") == 2  # a flag
@@ -1119,7 +1125,7 @@ def test_a_client_that_does_not_read_its_reply_does_not_stall_the_pane() -> None
 
 
 def test_help_signature_stays_on_one_line_with_a_multiline_default() -> None:
-    from ggrust._pane_pages import _blocks, help_text
+    from ggrust._workspace.pane_pages import _blocks, help_text
 
     class Odd:
         def __repr__(self) -> str:
@@ -1139,7 +1145,7 @@ def test_repl_gets_bare_names_and_help_falls_back_to_python(
     import builtins
 
     from ggrust import geom_point
-    from ggrust._pane_repl import Pane, names
+    from ggrust._workspace.classic.pane_repl import Pane, names
 
     assert "globals().update(_names(pane))" in _viewer._STARTUP
     pane = Pane()
@@ -1166,7 +1172,7 @@ def test_repl_gets_bare_names_and_help_falls_back_to_python(
 
 
 def test_prompt_is_a_dim_marker_with_a_blank_continuation(monkeypatch: pytest.MonkeyPatch) -> None:
-    from ggrust import _pane_repl
+    from ggrust._workspace.classic import pane_repl as _pane_repl
 
     monkeypatch.setenv("NO_COLOR", "1")
     assert _pane_repl.prompts() == (_pane_repl._MARKER, "  ")
@@ -1182,7 +1188,7 @@ def test_prompt_is_a_dim_marker_with_a_blank_continuation(monkeypatch: pytest.Mo
 
 
 def test_dedent_block_removes_the_shared_indent_of_copied_lines() -> None:
-    from ggrust._pane_repl import dedent_block
+    from ggrust._workspace.classic.pane_repl import dedent_block
 
     assert dedent_block("  x = 1\n  y = [1,\n       2]\n") == "x = 1\ny = [1,\n     2]\n"
     assert (
@@ -1196,7 +1202,7 @@ def test_dedent_block_removes_the_shared_indent_of_copied_lines() -> None:
 
 
 def test_console_runs_a_block_pasted_with_a_shared_indent() -> None:
-    from ggrust._pane_repl import _Console
+    from ggrust._workspace.classic.pane_repl import _Console
 
     namespace: dict[str, object] = {}
     console = _Console(namespace)
@@ -1207,7 +1213,7 @@ def test_console_runs_a_block_pasted_with_a_shared_indent() -> None:
 
 def test_new_repl_input_is_dedented(monkeypatch: pytest.MonkeyPatch) -> None:
     simple_interact = pytest.importorskip("_pyrepl.simple_interact")
-    from ggrust import _pane_repl
+    from ggrust._workspace.classic import pane_repl as _pane_repl
 
     seen: list[str] = []
 
@@ -1230,7 +1236,8 @@ def test_new_repl_sends_every_plot_of_a_block(
     console_module = pytest.importorskip("_pyrepl.console")
     import builtins
 
-    from ggrust import _pane_repl, geom_bar, geom_line, geom_point, ggplot
+    from ggrust import geom_bar, geom_line, geom_point, ggplot
+    from ggrust._workspace.classic import pane_repl as _pane_repl
 
     sent: list[object] = []
     monkeypatch.setattr(_pane_repl, "_report_plot", sent.append)

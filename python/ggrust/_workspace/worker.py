@@ -58,8 +58,8 @@ import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from ggrust._pane_repl import dedent_block
 from ggrust._workspace import protocol
+from ggrust._workspace.classic.pane_repl import dedent_block
 from ggrust._workspace.errors import WorkspaceError
 from ggrust._workspace.variables import Variable, describe, user_names
 
@@ -157,7 +157,7 @@ class _Worker:
 
     def send_preview(self, plot: Plot, index: int) -> None:
         """Render ``plot`` tiny, one pixel per half cell of the preview, and send it."""
-        from ggrust._viewer import styled
+        from ggrust._workspace.classic.viewer import styled
 
         columns, rows = self.preview or (1, 1)
         width, height = self.size[0] / SCALE, self.size[1] / SCALE
@@ -216,7 +216,7 @@ class _Worker:
 
         Read once per plot (``as_dict`` can be slow on large inline data).
         """
-        from ggrust._viewer import _title
+        from ggrust._workspace.classic.viewer import _title
 
         if index not in self.titles:
             try:
@@ -246,7 +246,7 @@ class _Worker:
         """
         from ggrust._ggrust import render_png_with_tooltips
         from ggrust._render import _engine_input
-        from ggrust._viewer import styled
+        from ggrust._workspace.classic.viewer import styled
 
         width, height = size
         with warnings.catch_warnings():
@@ -416,8 +416,8 @@ class _Worker:
 
     def help_by_name(self, name: str) -> None:
         """Send the help page of a dotted name in the namespace, then ``done``."""
-        from ggrust._pane_pages import help_text
-        from ggrust._pane_repl import _Completer
+        from ggrust._workspace.classic.pane_repl import _Completer
+        from ggrust._workspace.pane_pages import help_text
 
         error = None
         try:
@@ -609,7 +609,7 @@ class Commands:
         target : object
             A function, class or other object, such as ``geom_point``.
         """
-        from ggrust._pane_pages import help_text
+        from ggrust._workspace.pane_pages import help_text
 
         title, text = help_text(target)
         self._worker.send({"kind": "help", "title": title, "text": text})

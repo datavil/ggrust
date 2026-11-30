@@ -37,7 +37,7 @@ workspace = [
 ]
 
 [project.scripts]
-ggrust = "ggrust._cli:main"
+ggrust = "ggrust._workspace.cli:main"
 
 [project.urls]
 Repository = "https://github.com/datavil/ggrust"

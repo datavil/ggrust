@@ -3,7 +3,7 @@
 Works in terminals that speak the Kitty graphics protocol (Ghostty, Kitty, WezTerm).
 Does not detect support, fall back to text cells, or handle tmux passthrough yet.
 Experimental, part of the terminal workspace (``TERMINAL_VERSION`` in
-``ggrust._viewer``); not part of the public API.
+``ggrust._workspace.classic.viewer``); not part of the public API.
 """
 
 from __future__ import annotations

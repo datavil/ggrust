@@ -10,6 +10,8 @@ Modules: ``app`` (the app), ``editor`` (the code editor), ``completion``
 (completion and help lookups), ``views`` (the tabs), ``kitty_image`` (the image
 widget), ``terminal`` (terminal probe and cell size), ``kernel`` (the app's side
 of the kernel), ``worker`` (the kernel), ``protocol`` (message framing),
-``errors``. See ``notes/plans/workspace-app.md`` and ``docs/guide/terminal.md``.
-Versioned with the terminal workspace (``ggrust._viewer.TERMINAL_VERSION``).
+``errors``, ``cli`` (the ``ggrust`` command), ``pane_pages`` (text and table
+pages, shared with the classic pane) and ``classic`` (the classic Ghostty pane).
+See ``notes/plans/workspace-app.md`` and ``docs/guide/terminal.md``. Versioned with
+the terminal workspace (``TERMINAL_VERSION`` in ``ggrust._workspace.classic.viewer``).
 """

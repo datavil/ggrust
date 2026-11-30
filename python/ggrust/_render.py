@@ -19,6 +19,7 @@ from ggrust._ggrust import (
     referenced_columns,
     render,
     render_animation,
+    render_png_with_tooltips,
     tooltip_columns,
 )
 from ggrust.errors import DataError, ExportError, UnsupportedValueError, did_you_mean
@@ -105,6 +106,29 @@ def render_bytes(
     for message in messages:
         warnings.warn(message, GgrustWarning, stacklevel=4)
     return encoded
+
+
+def render_png_and_tooltips(plot: PlotSpec | SupPlotsSpec, scale: float) -> tuple[bytes, str]:
+    """Build ``plot`` once and return its PNG and its hover tooltips JSON.
+
+    Parameters
+    ----------
+    plot : PlotSpec or SupPlotsSpec
+        The plot or grid of plots.
+    scale : float
+        PNG pixels per layout pixel (96 dpi).
+
+    Returns
+    -------
+    tuple of (bytes, str)
+        The PNG and the tooltips payload HTML output embeds (``{"layers": [...]}``).
+    """
+    spec_json, exported, functions = _engine_input(plot, None, True)
+    png, tooltips, messages = render_png_with_tooltips(spec_json, exported, float(scale), functions)
+    for message in messages:
+        # user -> to_png_with_tooltips -> here
+        warnings.warn(message, GgrustWarning, stacklevel=3)
+    return png, tooltips
 
 
 def _engine_input(

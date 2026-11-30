@@ -2,6 +2,12 @@
 
 All notable changes to ggrust. Each version is also a [GitHub Release](https://github.com/datavil/ggrust/releases).
 
+## [Unreleased]
+
+### Added
+
+- `to_png_with_tooltips(plot, *, scale=2.0)` renders a plot or `gggrid` figure once and returns a `PngWithTooltips`: the PNG (the same pixels as `plot.to_png(scale=...)`), its hover tooltips (the targets and text the HTML output shows, in layout pixels) and the scale. For viewers that show plots as images and draw tooltips themselves. The shape of the `tooltips` dict is provisional (see the stability guide). ggrust-only.
+
 ## [1.1.0] - 2026-11-24
 
 ### Added

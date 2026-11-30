@@ -4,18 +4,25 @@ Ported from lets-plot's ``lets_plot/export/ggsave_.py`` (MIT, see THIRD_PARTY_NO
 Supported: svg, png, jpg/jpeg, tif/tiff, pdf (vector), html/htm, gif, and ggrs (a plot
 file ``ggload`` opens). JPEG and TIFF are ggplot2 formats lets-plot does not write. A plot
 with a transition (gganimate) is animated in gif, png (APNG) and html.
+
+``to_png_with_tooltips()``: a PNG and its hover tooltips from one build, for front ends
+that show plots as images and draw tooltips themselves. ggrust-only.
 """
 
 from __future__ import annotations
 
+import json
+import math
+import numbers
 import os
-from typing import cast
+from dataclasses import dataclass
+from typing import Any, cast
 
 from ggrust.errors import ExportError, SpecError, did_you_mean
 from ggrust.plot.core import FeatureSpec, PlotSpec
 from ggrust.plot.subplots import SupPlotsSpec
 
-__all__ = ["ggsave"]
+__all__ = ["PngWithTooltips", "ggsave", "to_png_with_tooltips"]
 
 
 def ggsave(
@@ -161,6 +168,112 @@ def ggsave(
             raise ExportError(message) from error
         raise
     return os.path.abspath(pathname)
+
+
+@dataclass(frozen=True, slots=True)
+class PngWithTooltips:
+    """A plot rendered as PNG together with its hover tooltips (``to_png_with_tooltips``).
+
+    Parameters
+    ----------
+    png : bytes
+        The PNG: the same pixels as ``plot.to_png(path, scale=scale)``.
+    tooltips : dict
+        The hover tooltips, ``{"layers": [...]}``: the payload the HTML output's
+        tooltips read, with every target in layout pixels (the PNG's pixels divided by
+        ``scale``). Its shape is provisional; see the stability guide for its fields.
+        ``{"layers": []}`` when the plot shows no tooltips.
+    scale : float
+        PNG pixels per layout pixel.
+
+    Examples
+    --------
+    >>> from ggrust import *
+    >>> data = {"weight": [2.6, 2.9, 3.2], "mpg": [31, 28, 24]}
+    >>> result = to_png_with_tooltips(ggplot(data, aes("weight", "mpg")) + geom_point())
+    >>> result.png[1:4]
+    b'PNG'
+    >>> layer = result.tooltips["layers"][0]
+    >>> layer["targets"]["kind"]
+    'points'
+    """
+
+    png: bytes
+    tooltips: dict[str, Any]
+    scale: float
+
+
+def to_png_with_tooltips(plot: PlotSpec | SupPlotsSpec, *, scale: float = 2.0) -> PngWithTooltips:
+    """Render a plot to PNG and return its hover tooltips too, from one build.
+
+    For front ends that show a plot as an image and draw its tooltips themselves (a
+    terminal or GUI viewer): the tooltips are the same ones the HTML output shows,
+    with targets in layout pixels, so a cursor at PNG pixel ``(px, py)`` looks up
+    ``(px / scale, py / scale)``. The plot is built once, so the targets always match
+    the pixels. ggrust-only: lets_plot and ggplot2 have no equivalent.
+
+    Parameters
+    ----------
+    plot : PlotSpec or SupPlotsSpec
+        The plot (``ggplot()``) or grid of plots (``gggrid()``). Its size is its
+        ``ggsize()``.
+    scale : float, default=2.0
+        PNG pixels per layout pixel, as ``PlotSpec.to_png(scale=...)`` (whose default
+        is also 2). The PNG records 96 dpi, as ``to_png`` does without ``dpi``.
+
+    Returns
+    -------
+    PngWithTooltips
+        ``png`` (bytes), ``tooltips`` (dict, provisional shape) and ``scale``.
+
+    Raises
+    ------
+    ExportError
+        If ``plot`` is not a ``PlotSpec`` or ``SupPlotsSpec``, or ``scale`` is not a
+        positive finite number.
+    SpecError
+        If the plot spec is invalid (the message names the spec path).
+    DataError
+        If the data does not fit the spec (for example a missing column).
+
+    Examples
+    --------
+    >>> from ggrust import *
+    >>> data = {"fruit": ["apple", "pear", "plum"], "kilos": [12, 7, 9]}
+    >>> plot = ggplot(data, aes("fruit", "kilos")) + geom_bar(stat="identity") + ggsize(400, 300)
+    >>> result = to_png_with_tooltips(plot, scale=2.0)
+    >>> int.from_bytes(result.png[16:20], "big")  # PNG width: 400 layout px * 2
+    800
+    >>> [layer["lookup"] for layer in result.tooltips["layers"]]
+    ['hover_x']
+    """
+    if not isinstance(plot, PlotSpec | SupPlotsSpec):
+        message = (
+            "to_png_with_tooltips(): 'plot' must be a PlotSpec or SupPlotsSpec (from ggplot() "
+            f"or gggrid()), got {type(plot).__name__}"
+        )
+        raise ExportError(message)
+    if not _is_positive_finite(scale):
+        message = (
+            f"to_png_with_tooltips(): 'scale' must be a positive finite number such as 1 or 2, "
+            f"got {scale!r}"
+        )
+        raise ExportError(message)
+    from ggrust._render import render_png_and_tooltips
+
+    png, tooltips = render_png_and_tooltips(plot, float(scale))
+    return PngWithTooltips(png=png, tooltips=json.loads(tooltips), scale=float(scale))
+
+
+def _is_positive_finite(value: object) -> bool:
+    """Whether ``value`` is a real number (not a bool) that is finite and above zero."""
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        return False
+    try:
+        number = float(value)
+    except OverflowError:  # an int too large for a float
+        return False
+    return math.isfinite(number) and number > 0
 
 
 def _with_background(plot: PlotSpec | SupPlotsSpec, bg: str) -> PlotSpec | SupPlotsSpec:

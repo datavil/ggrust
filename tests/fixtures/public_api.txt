@@ -22,6 +22,10 @@ class GridCells(grid, selection, positions, figures, taken) []
 class Labeller(base, *, multi_line=, sep=, lookup=, function=) [FeatureSpec]
 Labeller.as_dict()
 Labeller.props()
+class PngWithTooltips(png, tooltips, scale) []
+PngWithTooltips.png
+PngWithTooltips.scale
+PngWithTooltips.tooltips
 class StreamplotSet(lines, arrows) []
 class SupPlotsSpec(figures, layout) [FeatureSpec]
 SupPlotsSpec.as_dict()
@@ -560,6 +564,7 @@ theme_minimal()
 theme_minimal2()
 theme_none()
 theme_void()
+to_png_with_tooltips(plot, *, scale=)
 transition_manual(frames, *, cumulative=)
 transition_reveal(along, *, range=, keep_last=)
 transition_states(states, *, transition_length=, state_length=, wrap=)

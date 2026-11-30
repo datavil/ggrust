@@ -554,8 +554,16 @@ SECTIONS: dict[str, tuple[str, list[str]]] = {
         ["gggrid", "SupPlotsSpec", "GridCells", "GGBunch", "layer_tooltips", "ggtb"],
     ),
     "Export and setup": (
-        "Write files, and choose how plots show in notebooks.",
-        ["ggsave", "ggload", "display", "engine_version"],
+        "Write files, render a PNG with its hover tooltips, and choose how plots show in "
+        "notebooks.",
+        [
+            "ggsave",
+            "ggload",
+            "to_png_with_tooltips",
+            "PngWithTooltips",
+            "display",
+            "engine_version",
+        ],
     ),
     "Fonts": (
         "Register font files (Arial, a brand font, CJK fonts) for `element_text(family=...)`.",

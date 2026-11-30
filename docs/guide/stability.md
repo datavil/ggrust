@@ -56,6 +56,42 @@ still change in a minor release, with a note in the changelog.
 
 - **Animation:** `animate`, `Animation`, `anim_save`, `last_animation`, `transition_*`,
   `enter_*`, `exit_*`, `shadow_*` and `ease_aes`.
+- **The tooltips of `to_png_with_tooltips`:** the function, `PngWithTooltips` and its
+  `png` and `scale` fields are stable; the shape of the `tooltips` dict is provisional.
+  It is the payload the HTML output's runtime reads, so it changes when the runtime
+  does. Pin the ggrust minor version if you read it.
+
+### The tooltips payload (provisional)
+
+All positions are layout pixels: the PNG's pixels divided by `scale`, origin at the
+top left, y growing down. Target coordinates are rounded to 0.01 px.
+
+- `layers`: one entry per layer and panel that shows tooltips, in drawing order (a
+  `gggrid` lists the entries of every plot, placed in the whole figure). Empty when
+  the plot shows none.
+  - `panel`: `[x, y, width, height]` of the panel. Axis tooltips sit on its edges,
+    anchored tooltips in its corners.
+  - `layer`: the layer's index in its plot, as the user added it.
+  - `lookup`: how targets answer the cursor. `"nearest"`: the closest target within
+    its reach (points, outlines). `"hover"`: every target containing the cursor
+    (tiles, boxes, polygons). `"hover_x"`: every target whose x range contains the
+    cursor's x (bars, lines).
+  - `targets`: by `kind`. `"points"`: `x`, `y`, `radius`. `"rects"`: `x`, `y`,
+    `width`, `height`. `"vertices"`: `x`, `y` and `line` (which line each vertex
+    belongs to). `"polygons"`: `rings`, one flat `[x0, y0, x1, y1, ...]` list per
+    polygon. Each kind also has `rows`: the layer row of each target, an index into
+    the text columns below.
+  - `lines`: the general tooltip's lines, in order. Each is a text column:
+    `values` (the distinct texts), `codes` (per layer row, an index into `values`,
+    or -1 for no text) and `label` (the bold label before the text, or null).
+  - `title`, `axis_x`, `axis_y`, `marker` (a CSS color per row): text columns, present
+    only when the layer has them.
+  - `side_tooltips`: boxplot statistics shown beside the cursor, present only when
+    the layer has them: each has `text` (a text column), `at` (per row, the
+    statistic's pixel along the value axis, or null) and `horizontal: true` when
+    that axis is horizontal (left out otherwise).
+  - `anchor`, `min_width`, `keys` (interactive legend keys per row) and `side` (the
+    axis a side panel layer shares): present only when set.
 
 ## Deprecation
 

@@ -15,7 +15,7 @@ from ggrust._render import GgrustWarning
 from ggrust.animation import Animation, anim_save, animate, last_animation
 from ggrust.compare_means import compare_means
 from ggrust.density_outline import density_outline
-from ggrust.export import ggsave
+from ggrust.export import PngWithTooltips, ggsave, to_png_with_tooltips
 from ggrust.fonts import register_font, register_font_dir, registered_fonts
 from ggrust.kernel_density import kernel_density
 from ggrust.mapping import after_stat, as_discrete
@@ -437,6 +437,7 @@ __all__ = [
     "GgrustWarning",
     "GridCells",
     "Labeller",
+    "PngWithTooltips",
     "StreamplotSet",
     "SupPlotsSpec",
     "VelocityGrid",
@@ -846,6 +847,7 @@ __all__ = [
     "theme_minimal2",
     "theme_none",
     "theme_void",
+    "to_png_with_tooltips",
     "transition_manual",
     "transition_reveal",
     "transition_states",

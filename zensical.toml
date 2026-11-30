@@ -542,6 +542,8 @@ nav = [
     { "Export and setup" = [
       "reference/api/ggsave.md",
       "reference/api/ggload.md",
+      "reference/api/to_png_with_tooltips.md",
+      "reference/api/PngWithTooltips.md",
       "reference/api/display.md",
       "reference/api/engine_version.md",
     ] },

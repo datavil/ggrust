@@ -586,12 +586,14 @@ Combine plots into one figure, and configure tooltips and the zoom/pan toolbar.
 
 ## Export and setup
 
-Write files, and choose how plots show in notebooks.
+Write files, render a PNG with its hover tooltips, and choose how plots show in notebooks.
 
 | Name | Description |
 |---|---|
 | [`ggsave()`](api/ggsave.md) | Save a plot to ``filename`` (inside ``path`` if given); the extension picks the format. |
 | [`ggload()`](api/ggload.md) | Open a plot saved with ``ggsave(plot, "name.ggrs")``. |
+| [`to_png_with_tooltips()`](api/to_png_with_tooltips.md) | Render a plot to PNG and return its hover tooltips too, from one build. |
+| [`PngWithTooltips`](api/PngWithTooltips.md) | A plot rendered as PNG together with its hover tooltips (``to_png_with_tooltips``). |
 | [`display()`](api/display.md) | Choose how plots show in notebooks, for the rest of the session. |
 | [`engine_version`](api/engine_version.md) | Return the version of the Rust engine. |
 

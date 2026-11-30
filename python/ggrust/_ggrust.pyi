@@ -183,6 +183,42 @@ def tooltip_columns(spec_json: str) -> list[str]:
         If the spec is invalid; the message names the offending path.
     """
 
+def render_png_with_tooltips(
+    spec_json: str,
+    frames: list[Any],
+    scale: float,
+    functions: list[Callable[..., object]] | None = None,
+) -> tuple[bytes, str, list[str]]:
+    """Render a plot as PNG and return its hover tooltips as JSON, from one build.
+
+    Backs ``ggrust.export.to_png_with_tooltips``: the tooltips are the payload HTML output
+    embeds, targets in layout pixels at the spec's size (``ggsize``; the PNG's
+    pixels divided by ``scale``) and the formatted text of every row.
+
+    Parameters
+    ----------
+    spec_json
+        Plot spec (lets_plot ``as_dict()`` with frame references) as JSON.
+    frames
+        Arrow tables the spec's ``{"frame": i}`` references point to.
+    scale
+        Device pixels per layout pixel of the PNG (96 dpi).
+    functions
+        Secondary axis transforms the spec indexes (``sec_axis``).
+
+    Returns
+    -------
+    tuple of (bytes, str, list of str)
+        The PNG, the tooltips (``{"layers": [...]}``; no layers when the plot has
+        no tooltips) and the build warnings.
+
+    Raises
+    ------
+    ValueError
+        If the spec is invalid or the data does not fit it (a ``ggrust.errors``
+        subclass naming the offending path or column).
+    """
+
 def render(
     spec_json: str,
     frames: list[Any],

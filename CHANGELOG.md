@@ -2,11 +2,15 @@
 
 All notable changes to ggrust. Each version is also a [GitHub Release](https://github.com/datavil/ggrust/releases).
 
-## [Unreleased]
+## [1.2.0] - 2026-11-30
 
 ### Added
 
 - `to_png_with_tooltips(plot, *, scale=2.0)` renders a plot or `gggrid` figure once and returns a `PngWithTooltips`: the PNG (the same pixels as `plot.to_png(scale=...)`), its hover tooltips (the targets and text the HTML output shows, in layout pixels) and the scale. For viewers that show plots as images and draw tooltips themselves. The shape of the `tooltips` dict is provisional (see the stability guide). ggrust-only.
+
+### Fixed
+
+- An axis title longer than a short panel no longer runs off the canvas or under the plot tag ([#1](https://github.com/datavil/ggrust/issues/1)). A title that would leave the plot or overlap the tag is moved inside or cut in the middle (`flippe...th_mm`); titles that fit are unchanged, and titles a grid collects are not fitted. lets-plot lets the title overflow; see `deviations.md`.
 
 ## [1.1.0] - 2026-11-24
 

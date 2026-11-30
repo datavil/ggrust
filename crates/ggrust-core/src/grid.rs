@@ -53,6 +53,27 @@ pub fn build_figure(figure: &Figure, frames: &[DataFrame]) -> Result<BuiltPlot> 
     build_figure_with(figure, frames, false)
 }
 
+/// A figure as PNG together with its hover tooltips as JSON, from one build, for
+/// front ends that look targets up themselves (the terminal workspace). The JSON
+/// is the payload HTML output embeds ([`Interaction`]: targets in scene pixels at
+/// the figure's size, the PNG's pixels divided by `scale`, and the text of every
+/// row); `{"layers":[]}` when the figure has no tooltips. Returns the PNG, the
+/// JSON and the build warnings.
+pub fn png_with_tooltips(
+    figure: &Figure,
+    frames: &[DataFrame],
+    scale: f64,
+    dpi: f64,
+) -> Result<(Vec<u8>, String, Vec<String>)> {
+    let built = build_figure_with(figure, frames, true)?;
+    let png = crate::render::to_png_with_dpi(&built.scene, scale, dpi)?;
+    let json = built.interaction.map_or_else(
+        || "{\"layers\":[]}".to_owned(),
+        |interaction| interaction.to_script_json(),
+    );
+    Ok((png, json, built.warnings))
+}
+
 /// gganimate cannot animate patchwork either: a transition inside `gggrid` or
 /// an inset figure, or on a plot with insets, is a spec error (static output
 /// included, so the plot never silently loses its animation).

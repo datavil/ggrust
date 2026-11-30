@@ -32,7 +32,28 @@ class QuickPlotError(ValueError):
 
 
 class ScriptError(ValueError):
-    """``ggrust run`` was given a script it cannot run (missing, a folder, not readable).
+    """A script cannot be run, opened or saved.
 
-    The message names the path and what was expected (an existing ``.py`` file).
+    Raised by ``ggrust run`` for a script it cannot run (missing, a folder, not
+    readable), and shown in the console when the Script editor cannot open a file
+    (a folder, too large, not UTF-8) or save it (missing folder, no permission).
+    The message names the path and what was expected.
+    """
+
+
+class PreviewError(ValueError):
+    """A plot's half-block preview cannot be made from the PNG the kernel sent.
+
+    Shown in the Plots tab of a terminal without Kitty graphics, for example for a
+    damaged PNG or one in a format the preview does not read; ``browse()`` still
+    opens the plot in the browser.
+    """
+
+
+class HoverError(ValueError):
+    """The hover tooltips of a plot cannot be read from what the kernel sent.
+
+    Shown once in the console when hovering a plot whose tooltips payload is
+    malformed (a field missing or of the wrong type); the plot itself is fine, and
+    ``browse()`` shows its tooltips in the browser.
     """

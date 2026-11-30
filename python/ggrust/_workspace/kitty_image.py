@@ -7,8 +7,9 @@ the cells the widget renders, so Textual's layout, scrolling, tabs and redraws
 move or hide it like text. A repaint never sends the image again. The last few
 images stay in the terminal by key, so going back to a plot places it again
 instead of sending it again. The image keeps its own size in cells until a new
-PNG comes (cropped to the widget, never stretched). This module does not render
-plots.
+PNG comes (cropped to the widget, never stretched). Mouse moves over the image
+post ``Hovered`` with the pointer's place as a fraction of the image (pixel
+precise where the terminal reports pixels). This module does not render plots.
 """
 
 from __future__ import annotations
@@ -16,11 +17,14 @@ from __future__ import annotations
 import base64
 import itertools
 import random
+import time
 from collections import OrderedDict
 from collections.abc import Hashable
 
 from rich.segment import Segment
 from rich.style import Style
+from textual import events
+from textual.message import Message
 from textual.strip import Strip
 from textual.widget import Widget
 
@@ -77,6 +81,27 @@ class KittyImage(Widget):
     """
 
     DEFAULT_CSS = "KittyImage { width: 1fr; height: 1fr; }"
+
+    class Hovered(Message):
+        """The mouse moved over the image, or left it.
+
+        Parameters
+        ----------
+        image : KittyImage
+            The image.
+        x, y : float or None
+            Where, as a fraction of the image's width and height (0 to 1); None when
+            the mouse left the image.
+        time : float
+            ``time.perf_counter()`` when the mouse event came (to time hover latency).
+        """
+
+        def __init__(self, image: KittyImage, x: float | None, y: float | None) -> None:
+            super().__init__()
+            self.image = image
+            self.x = x
+            self.y = y
+            self.time = time.perf_counter()
 
     def __init__(self, *, id: str | None = None) -> None:
         super().__init__(id=id)
@@ -180,6 +205,28 @@ class KittyImage(Widget):
             self.write(_wrap_for_tmux(f"\x1b_Ga=d,d=I,i={image_id},q=2\x1b\\"))
         self._kept.clear()
         self.blank()
+
+    def on_mouse_move(self, event: events.MouseMove) -> None:
+        """Post ``Hovered`` with the pointer's place in the image.
+
+        With the terminal's pixel mouse mode (SGR-Pixels, 1016, which Textual turns on
+        where the terminal supports it) the pointer has sub-cell precision; without
+        it, the cell's centre is used.
+        """
+        if self.image_id is None or not self.columns or not self.rows:
+            return
+        x, y = event.pointer_x, event.pointer_y
+        if float(x).is_integer() and float(y).is_integer():
+            x, y = x + 0.5, y + 0.5  # whole cells only: their centre
+        columns = min(self.columns, self.size.width)
+        if not (0 <= x < columns and 0 <= y < self.rows):
+            self.post_message(self.Hovered(self, None, None))
+            return
+        self.post_message(self.Hovered(self, x / self.columns, y / self.rows))
+
+    def on_leave(self, event: events.Leave) -> None:
+        """Post ``Hovered`` with no place: the mouse left the image."""
+        self.post_message(self.Hovered(self, None, None))
 
     def render_line(self, y: int) -> Strip:
         """Render row ``y``: placeholder cells colored with the image id, cropped to the widget.

@@ -342,3 +342,133 @@ quick-plot code (refused, with a hint to rebind).
 - Plots restored from an earlier session are not replaced by a watched script's
   new run.
 - Typed checks in Ghostty are the user's (Ghostty is click-only for agents).
+
+## W3 results (2026-11-30)
+
+`TERMINAL_VERSION` is 0.4.0. New modules: `hover.py` (hover lookup and tooltip
+text), `script.py` (the Script editor), `half_blocks.py` (half-block previews and a
+small PNG decoder). One Rust addition: `grid::png_with_tooltips` (core) and its
+binding `ggrust._ggrust.render_png_with_tooltips` (internal, not public API): one
+build gives the PNG and the tooltips payload, with an integration test
+(`crates/ggrust-core/tests/png_with_tooltips.rs`, which also checks the PNG's
+pixels equal a plain render's).
+
+### What was built (ideas 11-14)
+
+11. Hover tooltips. Textual already turns on SGR-Pixels (mode 1016) when the
+    terminal answers the in-band resize query (2048), as Ghostty does, so
+    `MouseMove.pointer_x/y` carry sub-cell positions; without it the cell's centre is
+    used. Every render in the kernel builds the PNG and the payload HTML embeds
+    (targets in scene pixels and every row's formatted text) from one build, so the
+    targets are those of the PNG on screen; the kernel keeps the payloads of its
+    last four renders. On the first hover over a plot the app asks for it
+    (`tooltips`), and the kernel builds again only for an older render. The lookup lives in the app (`HoverIndex`, a port of
+    the ~150 lines of `js/ggrust.js`' lookup: same constants, nearest / hover /
+    hover_x, one layer wins, 32 px grid), so hover never waits on the kernel once
+    the targets are there. Decision (user, 2026-11-30): option A, the PNG and the
+    payload from one Rust build plus a Python lookup, over option B, a Rust lookup
+    behind a stateful pyclass: the smaller Rust change, and hover stays local to
+    the app. `tests/test_workspace_hover_parity.py` guards the port: the constants
+    must equal the runtime's, and the same cursors (every 3 px over six plots:
+    points, a 5,000-point grid index, stacked bars, lines, tiles, points over
+    lines) must find the same targets in `HoverIndex` and in `js/ggrust.js` run
+    by node. No geom makes polygon targets yet, so that rule is checked only on a
+    hand-written payload.
+    The overlay shows the general tooltip beside the cursor (marker bar, bold title,
+    label/value lines, side values of boxplots) and the axis tooltips on the panel's
+    bottom and left edges, as lets-plot. `tooltips="none"` gives no targets.
+12. Compare (F7, `compare` under the plot): pins the plot on screen on the left; the right
+    side follows F2/F3 and new plots; both render at half width (the pane size the
+    kernel gets is the half), and renders asked for are a set now, so two plots can
+    be on their way at once. Needs Kitty graphics.
+13. Script editor: `edit(path)` (a console command) opens a file above the console;
+    Ctrl-Enter (F9 where Ctrl-Enter is not reported) runs the selection or the
+    whole top-level statement under the cursor (decorators included, `ast`), then
+    moves to the next statement; Ctrl-S saves atomically (mode kept); Ctrl-W closes;
+    unsaved changes guard Ctrl-W, Ctrl-Q and a second `edit()`. The editor sits above
+    the log so the plot stays visible while sending code.
+14. No Kitty graphics: the kernel also renders a tiny PNG (one pixel per half cell,
+    scale under 1, the same layout) and the app shows it as `▀` cells (upper pixel
+    foreground, lower background), decoded by a zlib-only PNG reader (checked
+    byte-for-byte against PIL). `browse()` (and the `browser` button, all terminals)
+    writes the plot on screen as an HTML page at the pane's size into a temporary
+    folder and opens the browser (`webbrowser`, so `BROWSER` works; the path is
+    printed when no browser opens).
+
+Also: a kept plot of the last session is adopted as soon as the kernel is
+`ready`. Before, only a resize event asked for it, so a kernel that was ready after
+the first resize (a loaded machine) left it un-rendered: the cause of the
+`test_history_and_plots_survive_a_restart` timeout. The test now asserts the
+adoption is asked for without a resize.
+
+### Look (polish pass after the user's first Ghostty session)
+
+The user found the app "90s computer screen" next to the classic pane's thin
+white frame. Now, one look on dark and light terminals: Textual's ANSI themes
+(`ansi-dark` / `ansi-light`, picked from the terminal's background) with quiet
+variables (`app.THEMES`), so the app sits on the terminal's own background and
+nothing is painted; every region (script, console, plot, data, help, variables)
+in a thin rounded frame in `ansi_bright_black` with its name in the top edge, the
+focused one `ansi_white` (dark) or `ansi_black` (light); the plot frame titled
+`plot i/N · <ggtitle>` (the kernel sends the title) with the actions as clickable
+words in its bottom edge (`[@click=app.*]` in the border subtitle) instead of
+block buttons; one console area (no rule after each block, its number and time
+dim on the right; no `❯` before the input or the echoed code, which its syntax
+colors set apart), the input in its own frame below the output (it grows with a
+block's lines and shrinks back after a run) with the console's hints in its
+bottom edge; plain tab names (no underline bar); a dim footer with
+bold, uncolored keys; DataTable headers bold on the background; 1-cell dim
+scrollbars on the scrolling widgets only (a global rule gave the footer one);
+Python highlighting in ANSI colors in both editors (Textual's `css` theme is
+truecolor for dark backgrounds and unreadable on light). Checked in headless
+screenshots with Textual's dark (Monokai) and light (Alabaster) terminal palettes.
+
+### Numbers
+
+- Hover on a 100,000-point scatter (pilot, 300 random moves): mouse event to overlay
+  updated, median 4.7 ms, p95 10 ms, max 20 ms. Building the payload with the PNG
+  costs every render about as much again (600 x 400 at scale 2: 36 ms plain, 67 ms
+  with the payload; 44 and 87 ms with a color legend, whose keys are drawn twice)
+  and keeps a 3 MB JSON per kept render in the kernel. First hover: the payload is
+  already there; indexed in a thread in 0.11 s. App 156 MB, kernel 139 MB after it
+  (measured before the payloads were kept).
+- Half-block preview: render 2 ms, decode + text 12 ms (150 x 125 px).
+
+### Ghostty
+
+Not checked by an agent this time: access to Ghostty was declined. Checklist left
+for the user (hover a point, the box covers the image cleanly; F7; Ctrl-Enter in a
+script; quit with unsaved changes).
+
+### Bugs found by the bug-hunters (fixed, with tests)
+
+Hover: the set of tooltip requests was never emptied, so a plot whose targets were
+dropped (off screen, then back) or that came back to an earlier size or look (F6
+three times, a resize back) never asked again: hover went dead without a word (a
+request is now forgotten when its answer comes, failures are keyed by plot and
+size); after F5 a kept plot at the same size was never adopted, so hover stayed dead
+(hover now adopts it). Script: the unsaved-changes warning flag stayed set after
+new edits, so a later Ctrl-W dropped them silently; saving through a symbolic link
+replaced the link with a file; new files were written 0600; CRLF files came back
+LF (line endings are kept now). Preview: a short PNG header raised `struct.error`
+instead of `PreviewError`; zlib had no output cap (a damaged stream could take
+hundreds of MB; capped at the size the header gives); a plot no kernel can redraw
+said "drawing a preview…" forever. `browse()` left its temporary folders behind
+(the kernel is killed, so the app owns and deletes the folder now).
+
+Checked and fine: `HoverIndex` against `js/ggrust.js` (same constants and rules;
+fuzz over 21 plot types, NaN, inf, empty data, facets, polar and text give no
+exception), hover mapping on both sides of a compare, compare across F5 and F4,
+`statement_at` on decorators, multi-line strings, `if/elif/else` and semicolons,
+`decode_png` byte for byte against PIL on RGB and RGBA of odd sizes,
+the tooltips payload on gggrid, facets, ggtb, coord_flip and plots without layers.
+
+### Known gaps (later, or on request)
+
+- While comparing, `save()` and `browse()` use the half-width size on screen.
+- A script run's first plot drops the pinned plot when it came from an earlier run
+  of the same script (comparing run N with run N+1 is not possible yet).
+- The hover overlay over Kitty placeholder cells is checked headless only (Textual
+  writes spaces with a background there); Ghostty is for the user to check.
+- No axis tooltip styling per theme, no `anchor`, no `min_width` (HTML has them).
+- A file with a syntax error anywhere makes Ctrl-Enter send single lines.

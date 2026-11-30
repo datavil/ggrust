@@ -33,10 +33,12 @@ from ggrust._workspace.editor import (
     wants_run,
 )
 from ggrust._workspace.kitty_image import DIACRITICS, KEPT_IN_TERMINAL, KittyImage
+from ggrust._workspace.script import next_statement_row, statement_at
 from ggrust._workspace.terminal import TerminalInfo, parse_probe
 from ggrust._workspace.views import DataView, HelpView, VariablesView
 from textual.pilot import Pilot
 from textual.widgets import DataTable, Static, TabbedContent
+from textual.widgets.text_area import Selection
 
 _PNG = b"\x89PNG\r\n\x1a\n"
 _POINTS = "ggplot(mpg, aes('displ', 'hwy')) + geom_point()"
@@ -50,6 +52,17 @@ async def _until(condition: Callable[[], object], timeout: float = 30.0) -> None
         if time.monotonic() > deadline:
             raise AssertionError("timed out waiting for the workspace")
         await asyncio.sleep(0.05)
+
+
+async def _click_plot_action(app: Workspace, pilot: Pilot[None], action: str) -> None:
+    """Click a word in the plot frame's bottom edge (``◀ ▶ save zoom ...``) by its action."""
+    region = app.query_one("#plot-area").region
+    row = region.bottom - 1
+    for column in range(region.x, region.right):
+        if app.screen.get_style_at(column, row).meta.get("@click") == f"app.{action}":
+            await pilot.click(offset=(column, row))
+            return
+    raise AssertionError(f"no {action!r} word in the plot frame's bottom edge")
 
 
 def _run(scenario: Scenario, size: tuple[int, int] = (160, 48), **options: object) -> None:
@@ -75,6 +88,7 @@ def _last_done(app: Workspace) -> dict[str, object]:
 async def _type(app: Workspace, pilot: Pilot[None], code: str) -> None:
     """Put ``code`` in the editor with the cursor at its end, and press Enter."""
     editor = app.editor
+    editor.focus()
     editor.set_text(code)
     await pilot.press("enter")
 
@@ -482,13 +496,100 @@ def test_kitty_terminal_shows_plots_and_reuses_kept_images() -> None:
     _run(scenario, terminal=TerminalInfo(kitty=True, style="dark"))
 
 
-def test_terminal_without_graphics_says_so() -> None:
+def test_terminal_without_graphics_shows_a_half_block_preview(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened = tmp_path / "opened.txt"
+    browser = tmp_path / "browser.sh"
+    browser.write_text(f'#!/bin/sh\necho "$1" > {opened}\n')
+    browser.chmod(0o755)
+    monkeypatch.setenv("BROWSER", f"{browser} %s")  # the kernel inherits it
+
     async def scenario(app: Workspace, pilot: Pilot[None]) -> None:
         await _run_block(app, pilot, _POINTS)
-        message = app.query_one("#plot-message", Static)
-        assert message.display and "cannot show images" in str(message.render())
+        await _until(lambda: app.plots[0].preview is not None)
+        await pilot.pause()
+        preview = app.query_one("#plot-preview", Static)
+        assert preview.display and not app.query_one("#plot-message", Static).display
+        columns, rows = app.preview_cells()
+        assert app.plots[0].preview_key == (columns, rows, "dark")
+        preview_text = app.plots[0].preview
+        assert preview_text is not None
+        lines = preview_text.plain.split("\n")
+        assert len(lines) <= rows and max(map(len, lines)) <= columns
+        assert max(map(len, lines)) >= columns - 1 or len(lines) >= rows - 1  # fills one side
+        asks = sum(e["kind"] == "ask_render" for e in app.events)
+        await pilot.pause(0.3)
+        assert sum(e["kind"] == "ask_render" for e in app.events) == asks  # no render loop
+        # a new size makes a new preview
+        await pilot.resize_terminal(140, 44)
+        await _until(lambda: app.plots[0].preview_key == (*app.preview_cells(), "dark"))
+        assert app.preview_cells() != (columns, rows)
+        await pilot.press("f7")  # compare needs images
+        assert app.pinned is None
+        await _click_plot_action(app, pilot, "browse")
+        await _until(lambda: opened.exists() and opened.read_text().strip())
+        assert opened.read_text().strip().endswith(".html")
+        page = Path(opened.read_text().strip().removeprefix("file://"))
+        assert page.exists() and "ggrust-tooltips" in page.read_text()
 
     _run(scenario)
+
+
+def test_decode_png_undoes_every_filter_and_reads_rgb() -> None:
+    import struct
+    import zlib
+
+    from ggrust._workspace.errors import PreviewError
+    from ggrust._workspace.half_blocks import decode_png, half_block_text
+
+    width, height = 5, 5
+    rows = [
+        bytes(
+            value
+            for x in range(width)
+            for value in (x * 40, y * 50, (x * y * 13) % 256, 255 if x != 2 else 128)
+        )
+        for y in range(height)
+    ]
+
+    def filtered(kind: int, line: bytes, previous: bytes) -> bytes:
+        out = bytearray()
+        for i, value in enumerate(line):
+            a = line[i - 4] if i >= 4 else 0
+            b = previous[i]
+            c = previous[i - 4] if i >= 4 else 0
+            p = a + b - c
+            paeth = min((abs(p - a), 0, a), (abs(p - b), 1, b), (abs(p - c), 2, c))[2]
+            predictor = [0, a, b, (a + b) >> 1, paeth][kind]
+            out.append((value - predictor) & 0xFF)
+        return bytes(out)
+
+    previous = bytes(width * 4)
+    raw = b""
+    for kind, line in enumerate(rows):
+        raw += bytes([kind]) + filtered(kind, line, previous)
+        previous = line
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+        )
+
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(raw))
+        + chunk(b"IEND", b"")
+    )
+    assert decode_png(png) == (width, height, rows)
+    text = half_block_text(png)
+    assert text.plain == "\n".join(["▀" * width] * 3)
+    with pytest.raises(PreviewError, match="not a PNG"):
+        decode_png(b"GIF89a")
+    with pytest.raises(PreviewError, match="8-bit RGB or RGBA"):
+        header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+        decode_png(png.replace(header, struct.pack(">IIBBBBB", width, height, 8, 3, 0, 0, 0)))
 
 
 # --- kernel safety ---------------------------------------------------------------------
@@ -771,8 +872,10 @@ def test_history_and_plots_survive_a_restart(tmp_path: Path) -> None:
 
     async def second(app: Workspace, pilot: Pilot[None]) -> None:
         assert app.editor.run_history.entries == ["answer = 42", _POINTS]
-        assert len(app.plots) == 1 and app.plots[0].generation == 0
-        # the kept plot is taken on by the new kernel and re-rendered at the pane's size
+        assert len(app.plots) == 1 and app.plots[0].stored is not None
+        # the kept plot is taken on by the new kernel once it is ready (not only after a
+        # resize: that raced with a slow kernel start) and re-rendered at the pane's size
+        assert any(e["kind"] == "ask_adopt" for e in app.events)
         await _until(lambda: app.plots[0].generation == app.kernel.generation)
         assert (app.plots[0].width, app.plots[0].height) == app.pane_pixels()
         done = await _run_block(app, pilot, "last() + theme_bw()")
@@ -833,15 +936,18 @@ def test_probe_reads_ghosttys_rgba_background() -> None:
     assert (light.style, dark.style) == ("light", "dark")
 
 
-def test_echo_wraps_continuation_lines_under_the_code() -> None:
+def test_echo_shows_the_code_without_a_prompt_and_folds_long_lines() -> None:
+    """The echo is the code as typed (no prompt glyph); no rule after a block."""
+
     async def scenario(app: Workspace, pilot: Pilot[None]) -> None:
         long = "x = " + " + ".join(["1"] * 60)
         await _run_block(app, pilot, f"if True:\n    {long}\n")
         lines = [strip.text for strip in app.log_view.lines]
-        start = next(n for n, line in enumerate(lines) if line.startswith("\u276f if True:"))
-        wrapped = lines[start + 1 : start + 4]
-        assert wrapped[0].startswith("      x = 1")
-        assert all(line.startswith("  ") for line in wrapped if line.strip())
+        start = next(n for n, line in enumerate(lines) if line.startswith("if True:"))
+        assert lines[start + 1].startswith("    x = 1")
+        assert "".join(lines[start + 1 : start + 4]).replace(" ", "").startswith("x=1+1+1")
+        assert not any("\u276f" in line or "\u2500" in line for line in lines)
+        assert lines[-1].strip().startswith("1 \u2713")  # the block's number and time
 
     _run(scenario, size=(100, 40))
 
@@ -958,3 +1064,401 @@ def test_script_tracebacks_keep_frames_of_modules_beside_it(tmp_path: Path) -> N
         sys.path.remove(str(tmp_path))
         sys.modules.pop("helper", None)
     assert "main.py" in text and "helper.py" in text and "return 1 / 0" in text
+
+
+# --- W3: compare, script tab, fallback, hover ----------------------------------------------
+
+
+def test_compare_pins_a_plot_and_renders_both_at_half_width() -> None:
+    async def scenario(app: Workspace, pilot: Pilot[None]) -> None:
+        await pilot.press("f7")
+        assert app.pinned is None  # one plot or none: nothing to compare
+        await _run_block(app, pilot, f"{_POINTS}\n{_POINTS} + ggtitle('two')")
+        full = app.pane_pixels()
+        assert (app.plots[1].width, app.plots[1].height) == full
+        await pilot.press("f7")
+        assert app.pinned is app.plots[1] and app.current == 0
+        half = app.pane_pixels()
+        assert half[0] < full[0] * 0.55 and half[1] == full[1]
+        await _until(lambda: all((p.width, p.height) == half for p in app.plots))
+        await pilot.pause()
+        view = app.plot_view
+        assert view.comparing and view.left_image.display
+        assert view.left_image.image_id is not None and view.image.image_id is not None
+        assert view.left_image.image_id != view.image.image_id
+        assert str(app.query_one("#plot-area").border_title).startswith("plot 2/2 │ plot 1/2")
+        # a new plot comes at half width, on the right; the pinned one stays
+        await _run_block(app, pilot, f"{_POINTS} + ggtitle('three')")
+        assert app.current == 2 and app.pinned is app.plots[1]
+        assert (app.plots[2].width, app.plots[2].height) == half
+        await pilot.press("f7")
+        assert app.pinned is None and not view.comparing
+        await _until(lambda: (app.plots[2].width, app.plots[2].height) == full)
+        await pilot.press("f7")
+        await _run_block(app, pilot, "clear()")
+        assert app.pinned is None and not view.comparing
+
+    _run(scenario, terminal=TerminalInfo(kitty=True, style="dark"))
+
+
+def test_statement_at_takes_whole_blocks_and_decorators() -> None:
+    source = (
+        "import math\n\n@decorator\ndef f(x):\n    return x\n# note\n"
+        "for i in range(3):\n    print(i)\n"
+    )
+    assert statement_at(source, 0) == (0, 0)
+    assert statement_at(source, 2) == (2, 4)  # the decorator belongs to its function
+    assert statement_at(source, 4) == (2, 4)
+    assert statement_at(source, 5) == (5, 5)  # a comment between statements: itself
+    assert statement_at(source, 7) == (6, 7)
+    assert statement_at("for i in (:\n    pass\n", 1) == (1, 1)  # no parse: the line
+    assert next_statement_row(source, 4) == 6  # skips the comment
+    assert next_statement_row(source, 7) == 8
+
+
+def test_script_editor_sends_statements_and_saves(tmp_path: Path) -> None:
+    script = tmp_path / "analysis.py"
+    script.write_text("total = 0\nfor n in range(4):\n    total += n\n\nmissing = 1\n")
+
+    async def scenario(app: Workspace, pilot: Pilot[None]) -> None:
+        await _run_block(app, pilot, f"edit({str(script)!r})")
+        await _until(lambda: app.script.path == script)
+        await pilot.pause()
+        editor = app.script
+        assert editor.display and app.focused is editor
+        before = _done(app)
+        await pilot.press("ctrl+enter")  # line 1
+        await _until(lambda: _done(app) > before)
+        assert editor.cursor_location == (1, 0)
+        before = _done(app)
+        await pilot.press("f9")  # the for block, both lines
+        await _until(lambda: _done(app) > before)
+        assert editor.cursor_location == (4, 0)
+        done = await _run_block(app, pilot, "total")
+        assert done["repr"] == "6"
+        assert app.editor.run_history.entries[-2] == "for n in range(4):\n    total += n"
+        # a selection is sent as it is
+        editor.focus()
+        editor.selection = Selection((4, 0), (4, 7))
+        before = _done(app)
+        await pilot.press("ctrl+enter")
+        await _until(lambda: _done(app) > before)
+        assert "NameError" in str(_last_done(app)["error"])  # `missing` alone
+        # edit, save, close
+        editor.focus()
+        editor.move_cursor((4, 0))
+        editor.insert("# edited\n")
+        await pilot.pause()
+        assert editor.modified and "●" in str(editor.border_title)
+        await pilot.press("ctrl+s")
+        assert (
+            script.read_text().startswith("total = 0\nfor") and "# edited\n" in script.read_text()
+        )
+        assert not editor.modified
+        editor.insert("x = 1\n")
+        await pilot.press("ctrl+w")
+        assert editor.path == script  # unsaved: only a warning
+        await pilot.press("ctrl+w")
+        assert editor.path is None and not editor.display
+        assert "x = 1" not in script.read_text()
+        # errors are typed and said in the console
+        await _run_block(app, pilot, f"edit({str(tmp_path)!r})")
+        await _until(lambda: "it is a folder" in _log_text(app))
+        assert "ScriptError" in _log_text(app)
+        done = await _run_block(app, pilot, "edit(5)")
+        assert "TypeError" in str(done["error"])
+
+    _run(scenario)
+
+
+def _log_text(app: Workspace) -> str:
+    return "\n".join(strip.text for strip in app.log_view.lines)
+
+
+def test_hover_index_finds_points_bars_and_lines_like_the_runtime() -> None:
+    import json
+
+    from ggrust._workspace.errors import HoverError
+    from ggrust._workspace.hover import HoverIndex
+
+    def column(values: list[str], label: str | None = None) -> dict[str, object]:
+        distinct = sorted(set(values))
+        return {"label": label, "values": distinct, "codes": [distinct.index(v) for v in values]}
+
+    panel = [0, 0, 200, 100]
+    payload = {
+        "layers": [
+            {
+                "panel": panel,
+                "layer": 0,
+                "lookup": "nearest",
+                "targets": {
+                    "kind": "points",
+                    "x": [10, 50],
+                    "y": [10, 50],
+                    "radius": [2, 2],
+                    "rows": [0, 1],
+                },
+                "lines": [column(["a", "b"], "name")],
+                "marker": column(["#ff0000", "#00ff00"]),
+                "axis_x": column(["1", "5"]),
+            },
+            {
+                "panel": panel,
+                "layer": 1,
+                "lookup": "hover_x",
+                "targets": {
+                    "kind": "rects",
+                    "x": [100, 100],
+                    "y": [60, 30],
+                    "width": [20, 20],
+                    "height": [40, 30],
+                    "rows": [0, 1],
+                },
+                "lines": [column(["3", "4"], "count")],
+            },
+            {
+                "panel": panel,
+                "layer": 2,
+                "lookup": "hover_x",
+                "targets": {
+                    "kind": "vertices",
+                    "x": [150, 170, 190, 150, 190],
+                    "y": [10, 20, 30, 80, 90],
+                    "line": [0, 0, 0, 1, 1],
+                    "rows": [0, 1, 2, 3, 4],
+                },
+                "lines": [column(["p", "q", "r", "s", "t"])],
+            },
+        ]
+    }
+    index = HoverIndex(json.dumps(payload))
+    [hit] = index.lookup(12, 11)  # within radius + 5.1 px
+    assert hit.lines[0].label == "name" and hit.lines[0].value == "a"
+    assert hit.marker == "#ff0000" and hit.axis_x == "1" and (hit.x, hit.y) == (10, 10)
+    assert index.lookup(30, 30) == []  # between points, out of reach
+    assert index.lookup(250, 10) == []  # outside the panel
+    stacked = index.lookup(110, 5)  # along x: every bar segment, pointing at its top
+    assert [t.lines[0].value for t in stacked] == ["3", "4"] and stacked[0].y == 60
+    lines = index.lookup(171, 50)  # the nearest vertex of each line spanning x...
+    assert [t.lines[0].value for t in lines] == ["q"]  # ...kept only when aligned
+    with pytest.raises(HoverError, match="layers"):
+        HoverIndex("{}")
+    payload["layers"][0]["targets"]["radius"] = [2]
+    with pytest.raises(HoverError, match="different lengths"):
+        HoverIndex(json.dumps(payload))
+
+
+def test_hover_over_a_plot_shows_its_tooltip_and_respects_none() -> None:
+    from textual.geometry import Offset
+
+    async def scenario(app: Workspace, pilot: Pilot[None]) -> None:
+        await _run_block(
+            app,
+            pilot,
+            "frame = {'x': [1.0, 2.0, 3.0], 'y': [1.0, 3.0, 2.0], 'name': ['ant', 'bee', 'cat']}\n"
+            "ggplot(frame, aes('x', 'y')) + geom_point(size=8, "
+            "tooltips=layer_tooltips().line('@name'))",
+        )
+        await pilot.pause()
+        image = app.plot_view.image
+        plot = app.plots[0]
+        app.hover_at = (image, 0.5, 0.5, time.perf_counter())
+        app.update_hover()  # asks for the targets
+        await _until(lambda: plot.hover is not None)
+        assert plot.hover is not None
+        index = plot.hover[1]
+        layer = index.layers[0]
+        # hover the middle point ('bee') through a real mouse move, at its cell
+        from ggrust._workspace.worker import SCALE
+
+        width, height = plot.width / SCALE, plot.height / SCALE
+        column = layer.x[1] / width * image.columns
+        row = layer.y[1] / height * image.rows
+        await pilot.hover("#plot", offset=Offset(int(column), int(row)))
+        await pilot.pause()
+        box = app.query_one("#hover", Static)
+        assert box.display and "bee" in str(box.render())
+        assert app.query_one("#hover-x", Static).display  # axis tooltips on the edges
+        hovers = [e for e in app.events if e["kind"] == "hover"]
+        assert hovers and hovers[-1]["hits"] == 1
+        await pilot.hover("#status")  # leaving the image hides it
+        await pilot.pause()
+        assert not box.display
+        # tooltips="none": no targets, nothing shown
+        await _run_block(app, pilot, "ggplot(frame, aes('x', 'y')) + geom_point(tooltips='none')")
+        await pilot.pause()
+        plot = app.plots[1]
+        app.hover_at = (image, 0.5, 0.5, time.perf_counter())
+        app.update_hover()
+        await _until(lambda: plot.hover is not None)
+        assert plot.hover is not None and len(plot.hover[1]) == 0
+        await pilot.hover("#plot", offset=Offset(10, 10))
+        await pilot.pause()
+        assert not box.display
+
+    _run(scenario, terminal=TerminalInfo(kitty=True, style="dark"))
+
+
+def test_write_script_keeps_links_modes_and_line_endings(tmp_path: Path) -> None:
+    import os
+    import stat
+
+    from ggrust._workspace.script import newline_of, read_script, write_script
+
+    real = tmp_path / "real.py"
+    real.write_text("a = 1\n")
+    link = tmp_path / "link.py"
+    link.symlink_to(real)
+    write_script(link, "a = 2\n")
+    assert link.is_symlink() and real.read_text() == "a = 2\n"  # the target is written
+    new = tmp_path / "new.py"
+    write_script(new, "b = 1\n")
+    umask = os.umask(0)
+    os.umask(umask)
+    assert stat.S_IMODE(new.stat().st_mode) == 0o666 & ~umask  # not private
+    windows = tmp_path / "windows.py"
+    windows.write_bytes(b"a = 1\r\nb = 2\r\n")
+    text = read_script(windows)
+    assert newline_of(text) == "\r\n" and newline_of("a\nb\r\n") == "\n"
+    write_script(windows, text.replace("\r\n", "\n") + "c = 3\n", "\r\n")
+    assert windows.read_bytes() == b"a = 1\r\nb = 2\r\nc = 3\r\n"
+
+
+def test_decode_png_refuses_a_short_header() -> None:
+    import struct
+    import zlib
+
+    from ggrust._workspace.errors import PreviewError
+    from ggrust._workspace.half_blocks import decode_png
+
+    body = b"\x00\x00\x01"
+    chunk = struct.pack(">I", len(body)) + b"IHDR" + body + struct.pack(">I", zlib.crc32(body))
+    with pytest.raises(PreviewError, match="header chunk has 3 bytes"):
+        decode_png(b"\x89PNG\r\n\x1a\n" + chunk)
+
+
+def test_unsaved_warning_is_given_again_after_a_new_edit(tmp_path: Path) -> None:
+    script = tmp_path / "s.py"
+    script.write_text("x = 1\n")
+
+    async def scenario(app: Workspace, pilot: Pilot[None]) -> None:
+        await _run_block(app, pilot, f"edit({str(script)!r})")
+        await _until(lambda: app.script.path == script)
+        editor = app.script
+        editor.focus()
+        editor.insert("y = 2\n")
+        await pilot.pause()
+        await pilot.press("ctrl+q")  # warns only
+        assert app.is_running and app.unsaved_warned
+        editor.insert("z = 3\n")  # a new edit: the next Ctrl-W warns again
+        await pilot.pause()
+        await pilot.press("ctrl+w")
+        assert editor.path == script
+
+    _run(scenario)
+
+
+def test_hover_asks_again_after_the_plot_comes_back_or_changes_look() -> None:
+    from textual.geometry import Offset
+
+    async def scenario(app: Workspace, pilot: Pilot[None]) -> None:
+        await _run_block(app, pilot, f"{_POINTS}\n{_POINTS} + ggtitle('two')")
+        await pilot.pause()
+
+        async def hover_ready() -> None:
+            await pilot.hover("#plot", offset=Offset(3, 3))
+            plot = app.plots[app.current]
+            await _until(
+                lambda: (
+                    plot.hover is not None
+                    and plot.hover[0] == (plot.width, plot.height, plot.style)
+                )
+            )
+
+        await hover_ready()
+        await pilot.press("f2")
+        await hover_ready()
+        await pilot.press("f3")
+        await pilot.press("f2")  # back: its targets were dropped, so asked again
+        await hover_ready()
+        for _ in range(3):  # dark, light, none, dark again
+            await pilot.press("f6")
+            await _until(lambda: app.plots[app.current].style == app.style)
+            await hover_ready()
+
+    _run(scenario, terminal=TerminalInfo(kitty=True, style="dark"))
+
+
+def test_hover_after_a_restart_adopts_the_kept_plot(tmp_path: Path) -> None:
+    from textual.geometry import Offset
+
+    async def scenario(app: Workspace, pilot: Pilot[None]) -> None:
+        await _run_block(app, pilot, _POINTS)
+        await pilot.pause()
+        await pilot.press("f5")
+        await _until(app.kernel.ready.is_set)
+        plot = app.plots[0]
+        await pilot.hover("#plot", offset=Offset(3, 3))  # adopts it
+        await _until(lambda: plot.generation == app.kernel.generation)
+        await pilot.hover("#plot", offset=Offset(4, 4))  # then asks for its targets
+        await _until(lambda: plot.hover is not None)
+
+    _run(scenario, terminal=TerminalInfo(kitty=True, style="dark"), data=tmp_path)
+
+
+def test_preview_of_a_plot_nothing_can_redraw_says_so() -> None:
+    async def scenario(app: Workspace, pilot: Pilot[None]) -> None:
+        await _run_block(app, pilot, _POINTS)
+        plot = app.plots[0]
+        plot.generation, plot.spec_file, plot.preview, plot.preview_key = -5, None, None, None
+        app.show_current()
+        await pilot.pause()
+        message = app.query_one("#plot-message", Static)
+        assert "kernel that stopped" in str(message.render())
+
+    _run(scenario)
+
+
+def test_the_look_follows_the_terminal_and_frames_every_region() -> None:
+    """ANSI theme per terminal background, framed regions with titles, words that act."""
+    from ggrust._workspace.app import THEMES
+    from rich.markup import escape
+
+    async def scenario(app: Workspace, pilot: Pilot[None]) -> None:
+        assert app.theme == THEMES["light"].name and app.current_theme.ansi
+        for name in ("#console-frame", "#plot-area", "#data", "#help", "#variables-view"):
+            assert app.query_one(name).has_class("frame"), name
+        assert str(app.query_one("#console-frame").border_title) == "console"
+        area = app.query_one("#plot-area")
+        await _run_block(app, pilot, f"{_POINTS} + ggtitle('[bold]miles[/bold]')")
+        # drawn as typed, not read as markup
+        assert str(area.border_title) == escape("plot 1/1 · [bold]miles[/bold]")
+        assert "light" in str(area.border_subtitle)  # the plot look, last word
+        await _click_plot_action(app, pilot, "zoom")
+        assert app.zoomed and "unzoom" in str(area.border_subtitle)
+        await _click_plot_action(app, pilot, "flavor")
+        assert app.style == "none" and "none" in str(area.border_subtitle)
+
+    _run(scenario, terminal=TerminalInfo(kitty=False, style="light"))
+
+
+def test_a_dark_terminal_gets_the_dark_ansi_theme() -> None:
+    """A dark terminal gets the dark theme; the input has its own frame, grows and shrinks."""
+    from ggrust._workspace.app import THEMES
+
+    async def scenario(app: Workspace, pilot: Pilot[None]) -> None:
+        assert app.theme == THEMES["dark"].name
+        editor = app.editor
+        assert not app.query("#prompt") and editor.has_class("frame")  # its own compartment
+        assert "Enter runs" in str(editor.border_subtitle)
+        assert editor.size.height == 1  # one line inside its frame
+        editor.set_text("a = 1\nb = 2\nc = 3")
+        await pilot.pause()
+        assert editor.size.height == 3  # the input grows with its lines
+        await pilot.press("enter")  # a complete block runs
+        await _until(lambda: not editor.text)
+        await pilot.pause()
+        assert editor.size.height == 1  # and shrinks back
+
+    _run(scenario)

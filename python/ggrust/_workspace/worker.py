@@ -6,16 +6,26 @@ socket pair. It answers one request at a time. Every request may carry the pane'
 plot (the one on screen), which the kernel remembers.
 
 - ``run`` (``code``): runs a block; streams ``stream`` messages (stdout/stderr
-  text), sends a ``plot`` message with PNG bytes for every plot value of a
-  top-level expression, then ``done`` (``repr`` of the last value, ``error``
-  traceback text or None, ``seconds``).
+  text), sends a ``plot`` message with PNG bytes (and the plot's ``title``) for
+  every plot value of a top-level expression, then ``done`` (``repr`` of the last
+  value, ``error`` traceback text or None, ``seconds``).
 - ``help`` (``name``): looks a dotted name up (nothing is called), sends ``help``
   (``title``, ``text``) and ``done``.
 - ``render`` (``plot``): re-renders a plot it holds, answered by ``plot``, or by
   ``render_error`` (``plot``, ``error``).
+- ``tooltips`` (``plot``, ``plot_size``, ``plot_style``): sends ``tooltips`` with
+  the plot's hover payload as rendered at that size and style, for hover in the
+  app. Every render builds the PNG and this payload together
+  (``ggrust._ggrust.render_png_with_tooltips``), so the targets are those of the
+  PNG on screen; the kernel keeps the payloads of its last ``KEPT_TOOLTIPS``
+  renders and builds again only for an older one.
 - ``adopt`` (``spec_file``, ``restore``): loads a plot saved by an earlier kernel
   (a pickle this kernel's app keeps in its session directory), keeps it and renders
   it, answered by ``plot`` or ``render_error``, both with ``restore`` echoed.
+
+A request may also carry ``preview`` (``[columns, rows]``, for a terminal without
+Kitty graphics): every ``plot`` message is then followed by ``preview`` (``plot``,
+``columns``, ``rows``, ``style``) with a tiny PNG of one pixel per half cell.
 
 A ``run`` may carry ``filename`` (a script's path: tracebacks name its lines, and
 its folder is importable). Before every ``done`` of a ``run``, and once after
@@ -25,7 +35,9 @@ plot is also pickled there (when small enough) and its ``plot`` message says whe
 (``spec_file``), so the app can have it re-rendered after a restart.
 
 The console's commands (``show``, ``help``, ``last``, ``save``, ``style``,
-``clear``) send ``table``, ``help``, ``style`` and ``clear`` messages to the app.
+``clear``, ``edit``, ``browse``) send ``table``, ``help``, ``style``, ``clear`` and
+``edit`` (``path``) messages to the app; ``browse`` writes an HTML page and opens
+the browser itself.
 SIGINT interrupts running code (``KeyboardInterrupt``), never a message being
 sent. This module does not know the UI.
 """
@@ -43,6 +55,7 @@ import threading
 import time
 import traceback
 import warnings
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from ggrust._pane_repl import dedent_block
@@ -62,6 +75,7 @@ SCALE = 2.0  # device pixels per layout pixel, as in the current pane
 MAX_TABLE_ROWS = 10_000  # rows of a frame sent to the Data tab
 STYLES = ("dark", "light", "none")
 MAX_SPEC_BYTES = 8 << 20  # a plot whose pickle is larger is not saved for re-rendering
+KEPT_TOOLTIPS = 4  # hover payloads of the last renders kept (a 100k-point one is ~3 MB)
 _SHOW = "__ggrust_show__"
 
 
@@ -74,10 +88,14 @@ class _Worker:
         self.plots: list[Plot | None] = []
         self.last: object = None
         self.size = (800, 600)
+        self.preview: tuple[int, int] | None = None  # cells of a half-block preview, if wanted
         self.style: Literal["dark", "light", "none"] = "dark"
         self.current: int | None = None
         self.running = False  # SIGINT interrupts only while user code runs
         self.sent_plot: int | None = None  # the plot the last render sent
+        # (plot, width, height, style) -> hover payload of that render, newest last
+        self.tooltips: dict[tuple[int, int, int, str], bytes] = {}
+        self.titles: dict[int, str] = {}  # plot index to its ggtitle text
         self.baseline: dict[str, object] = {}  # the names the console started with
         self.spec_folder = os.environ.get("GGRUST_WORKSPACE_SPECS") or None
         self.spec_token = f"{os.environ.get('GGRUST_WORKSPACE_TOKEN', 'kernel')}-{os.getpid()}"
@@ -90,6 +108,7 @@ class _Worker:
         self.script_plots: dict[str, list[int]] = {}
         self.script_running: str | None = None
         self.script_new: list[int] | None = None  # this run's plots, once it made one
+        self.browse_folder: str | None = None  # pages of browse(), made on first use
 
     def interrupt(self, number: int, frame: object) -> None:
         """SIGINT handler: interrupt user code; ignore an interrupt while idle."""
@@ -110,19 +129,12 @@ class _Worker:
 
         ``restore`` (an adopted plot's id in the app) is echoed in the message.
         """
-        from ggrust._viewer import styled
-
         plot = self.plots[index]
         if plot is None:
             raise WorkspaceError(f"plot {index} was cleared")
         width, height = self.size
         start = time.perf_counter()
-        buffer = io.BytesIO()
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            styled(plot, self.style).to_png(
-                buffer, w=width / SCALE, h=height / SCALE, unit="px", scale=SCALE
-            )
+        png = self.render_with_tooltips(plot, index, (width, height), self.style)
         header: protocol.Header = {
             "kind": "plot",
             "plot": index,
@@ -131,11 +143,124 @@ class _Worker:
             "style": self.style,
             "render_seconds": time.perf_counter() - start,
             "spec_file": self.spec_files.get(index),
+            "title": self.title_of(plot, index),
         }
         if restore is not None:
             header["restore"] = restore
-        self.send(header, buffer.getvalue())
+        self.send(header, png)
         self.sent_plot = index
+        if self.preview is not None:
+            try:
+                self.send_preview(plot, index)
+            except Exception:  # the PNG went out; an empty preview says it failed
+                self.send({"kind": "preview", "plot": index, "columns": 0, "rows": 0})
+
+    def send_preview(self, plot: Plot, index: int) -> None:
+        """Render ``plot`` tiny, one pixel per half cell of the preview, and send it."""
+        from ggrust._viewer import styled
+
+        columns, rows = self.preview or (1, 1)
+        width, height = self.size[0] / SCALE, self.size[1] / SCALE
+        scale = min(columns / width, 2 * rows / height)
+        buffer = io.BytesIO()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            styled(plot, self.style).to_png(buffer, w=width, h=height, unit="px", scale=scale)
+        self.send(
+            {
+                "kind": "preview",
+                "plot": index,
+                "columns": columns,
+                "rows": rows,
+                "style": self.style,
+            },
+            buffer.getvalue(),
+        )
+
+    def send_tooltips(
+        self, index: int, size: tuple[int, int], style: Literal["dark", "light", "none"]
+    ) -> None:
+        """Send the hover tooltips of plot ``index`` as rendered at ``size`` in ``style``.
+
+        The payload of that render when it is one of the last ``KEPT_TOOLTIPS``,
+        else built again (with its PNG, which is dropped) from the same spec, so
+        the targets match the PNG a ``render`` at that size and style sent;
+        answered by ``tooltips`` (``plot``, ``width``, ``height``, ``style``,
+        ``seconds``, ``error``) with the JSON as payload (empty on error).
+        """
+        width, height = size
+        header: protocol.Header = {
+            "kind": "tooltips",
+            "plot": index,
+            "width": width,
+            "height": height,
+            "style": style,
+        }
+        plot = self.plots[index] if 0 <= index < len(self.plots) else None
+        start = time.perf_counter()
+        try:
+            if plot is None:
+                raise WorkspaceError(f"plot {index} was cleared")
+            key = (index, width, height, style)
+            if key not in self.tooltips:
+                self.render_with_tooltips(plot, index, size, style)
+            payload = self.tooltips[key]
+        except Exception as caught:
+            header["error"] = f"{type(caught).__name__}: {caught}"
+            payload = b""
+        header["seconds"] = time.perf_counter() - start
+        self.send(header, payload)
+
+    def title_of(self, plot: Plot, index: int) -> str:
+        """Return the ``ggtitle`` text of plot ``index`` on one line ("" without one).
+
+        Read once per plot (``as_dict`` can be slow on large inline data).
+        """
+        from ggrust._viewer import _title
+
+        if index not in self.titles:
+            try:
+                self.titles[index] = _title(plot)
+            except Exception:  # a title is a nicety: never fail a render for it
+                self.titles[index] = ""
+        return self.titles[index]
+
+    def render_with_tooltips(
+        self,
+        plot: Plot,
+        index: int,
+        size: tuple[int, int],
+        style: Literal["dark", "light", "none"],
+    ) -> bytes:
+        """Render ``plot`` at ``size`` (device pixels) in ``style``; keep its hover payload.
+
+        One build gives the PNG and the tooltips (``render_png_with_tooltips``);
+        the payload is kept under ``(index, width, height, style)`` for
+        ``send_tooltips``, the oldest dropped beyond ``KEPT_TOOLTIPS``. Build
+        warnings are dropped (the pane shows the plot, not its warnings).
+
+        Returns
+        -------
+        bytes
+            The PNG.
+        """
+        from ggrust._ggrust import render_png_with_tooltips
+        from ggrust._render import _engine_input
+        from ggrust._viewer import styled
+
+        width, height = size
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            spec_json, frames, functions = _engine_input(
+                styled(plot, style), (width / SCALE, height / SCALE), True
+            )
+        png, tooltips, _ = render_png_with_tooltips(spec_json, frames, SCALE, functions)
+        key = (index, width, height, style)
+        self.tooltips.pop(key, None)
+        self.tooltips[key] = tooltips.encode()
+        while len(self.tooltips) > KEPT_TOOLTIPS:
+            del self.tooltips[next(iter(self.tooltips))]
+        return png
 
     def show_value(self, value: object) -> None:
         """Record the value of a top-level expression; send it to the pane when a plot."""
@@ -338,6 +463,14 @@ class _Worker:
         style = header.get("style")
         if style in STYLES:
             self.style = style  # ty: ignore[invalid-assignment]
+        preview = header.get("preview")
+        self.preview = (
+            (preview[0], preview[1])
+            if isinstance(preview, list)
+            and len(preview) == 2
+            and all(isinstance(n, int) and 0 < n <= 2000 for n in preview)
+            else None
+        )
         current = header.get("current")
         self.current = current if isinstance(current, int) else None
         if kind == "run":
@@ -347,6 +480,20 @@ class _Worker:
             self.adopt(str(header.get("spec_file", "")), header.get("restore"))
         elif kind == "help":
             self.help_by_name(str(header.get("name", "")))
+        elif kind == "tooltips":
+            index, size = header.get("plot"), header.get("plot_size")
+            if (
+                isinstance(index, int)
+                and isinstance(size, list)
+                and len(size) == 2
+                and all(isinstance(n, int) and n > 0 for n in size)
+            ):
+                plot_style = header.get("plot_style")
+                self.send_tooltips(
+                    index,
+                    (size[0], size[1]),
+                    plot_style if plot_style in STYLES else self.style,  # ty: ignore[invalid-argument-type]
+                )
         elif kind == "render":
             index = header.get("plot")
             if isinstance(index, int) and 0 <= index < len(self.plots):
@@ -377,6 +524,8 @@ class Commands:
     >>> save("plot.png")          # save it at the pane's size
     >>> style("light")            # restyle plots without a flavor
     >>> clear()                   # empty the plot history
+    >>> edit("analysis.py")       # open a script above the console
+    >>> browse()                  # the plot on screen, interactive, in the browser
     """
 
     def __init__(self, worker: _Worker) -> None:
@@ -392,6 +541,8 @@ class Commands:
                 "  save('plot.png')     save it at the pane's size",
                 "  style('light')       'dark', 'light' or 'none'",
                 "  clear()              empty the plot history",
+                "  edit('analysis.py')  open a script above the console (Ctrl-Enter runs)",
+                "  browse()             the plot on screen, interactive, in the browser",
             ]
         )
 
@@ -401,7 +552,8 @@ class Commands:
         Returns
         -------
         dict of str to object
-            ``show``, ``help``, ``last``, ``save``, ``style``, ``clear`` and ``pane``.
+            ``show``, ``help``, ``last``, ``save``, ``style``, ``clear``, ``edit``,
+            ``browse`` and ``pane``.
         """
         return {
             "show": self.show,
@@ -410,6 +562,8 @@ class Commands:
             "save": self.save,
             "style": self.style,
             "clear": self.clear,
+            "edit": self.edit,
+            "browse": self.browse,
             "pane": self,
         }
 
@@ -541,6 +695,78 @@ class Commands:
         self._worker.plots = [None] * len(self._worker.plots)  # numbers stay valid
         self._worker.spec_files.clear()  # the app deletes the files
         self._worker.send({"kind": "clear"})
+
+    def edit(self, path: str | os.PathLike[str]) -> None:
+        """Open the script at ``path`` in the Script editor above the console.
+
+        A missing file opens empty and is written on the first save (Ctrl-S).
+        Ctrl-Enter sends the statement under the cursor, or the selection, to the
+        console.
+
+        Parameters
+        ----------
+        path : str or PathLike
+            The file, relative to the console's working folder.
+
+        Raises
+        ------
+        TypeError
+            When ``path`` is not a path.
+        """
+        if not isinstance(path, str | os.PathLike):
+            raise TypeError(
+                f"edit() takes the path of a file, such as edit('analysis.py'); "
+                f"got {type(path).__name__}"
+            )
+        full = os.path.abspath(os.path.expanduser(os.fspath(path)))
+        self._worker.send({"kind": "edit", "path": full})
+
+    def browse(self) -> str:
+        """Open the plot on screen in the web browser, interactive (tooltips, zoom).
+
+        The page is written at the pane's size to a temporary folder of the workspace
+        (deleted when the app quits); when no browser can be opened (over SSH, for
+        example) its path is printed.
+
+        Returns
+        -------
+        str
+            The page's path.
+
+        Raises
+        ------
+        WorkspaceError
+            When no plot of this console is on screen.
+        """
+        import tempfile
+        import webbrowser
+
+        from ggrust import ggsave
+
+        plot = self.last()
+        if self._worker.browse_folder is None:  # the app's folder, which it deletes on quit
+            folder = os.environ.get("GGRUST_WORKSPACE_BROWSE") or ""
+            if not os.path.isdir(folder):
+                folder = tempfile.mkdtemp(prefix="ggrust-browse-")
+            self._worker.browse_folder = folder
+        index = self._worker.current
+        name = f"plot-{index}-{time.time_ns()}.html"
+        width, height = self._worker.size
+        path = ggsave(
+            plot,
+            os.path.join(self._worker.browse_folder, name),
+            w=round(width / SCALE),
+            h=round(height / SCALE),
+            unit="px",
+        )
+        try:
+            opened = webbrowser.open(Path(path).as_uri())
+        except Exception:  # a broken BROWSER setting is not the plot's fault
+            opened = False
+        print(
+            f"opened {path} in the browser" if opened else f"no browser to open; the page is {path}"
+        )
+        return path
 
 
 class _Help:

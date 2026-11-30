@@ -1,28 +1,34 @@
 """The right side's tabs: Plots, Data, Help and Variables.
 
-``PlotView`` holds the ``KittyImage`` and a message for when there is nothing to
-show; ``DataView`` shows a polars frame in a ``DataTable`` with each column's type
-and null count in the header, and asks for quick plots of the column under the
-cursor (``h``, ``d``, ``b``, ``s``: ``QuickPlotAsked``); ``HelpView`` lays out a
-help page with the classic pane's formatter (``ggrust._pane_pages.text_lines``) at
-the tab's width; ``VariablesView`` lists the console's names and posts ``Opened``
-on Enter. This module keeps no plot history and writes no code: the app does.
+``PlotView`` holds the ``KittyImage``, a message for when there is nothing to
+show, a half-block preview for terminals without Kitty graphics, and, while
+comparing, a second ``KittyImage`` for the pinned plot (both at half width), in a
+frame whose top edge names the plot and whose bottom edge holds its actions
+(clickable words: ◀ ▶ save zoom compare browser and the plot look).
+``DataView`` shows a polars frame in a ``DataTable`` with each column's type and
+null count in the header, and asks for quick plots of the column under the cursor
+(``h``, ``d``, ``b``, ``s``: ``QuickPlotAsked``); ``HelpView`` lays out a help page
+with the classic pane's formatter (``ggrust._pane_pages.text_lines``) at the tab's
+width; ``VariablesView`` lists the console's names and posts ``Opened`` on Enter.
+This module keeps no plot history and writes no code: the app does.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING, ClassVar
 
 from rich.text import Text
 from textual import events
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
-from textual.containers import Container, Horizontal, Vertical, VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.geometry import Size
 from textual.message import Message
-from textual.widgets import Button, DataTable, Static
+from textual.widgets import DataTable, Static
 
 from ggrust._pane_pages import _dtype_name, _format_value, text_lines
+from ggrust._workspace.hover import Tooltip
 from ggrust._workspace.kitty_image import KittyImage
 from ggrust._workspace.quick_plots import KEYS, QuickPlot
 from ggrust._workspace.variables import Variable
@@ -32,34 +38,37 @@ if TYPE_CHECKING:
 
 
 class PlotView(Vertical):
-    """The Plots tab: the plot image, or a message, over a row of controls."""
+    """The Plots tab: the plot image, or a message, in a frame with the plot's actions."""
 
     DEFAULT_CSS = """
-    PlotView #plot-area { height: 1fr; }
+    PlotView #plot-area { height: 1fr; padding: 0 1; }
+    PlotView #plot-left { display: none; margin: 0 1 0 0; }
+    PlotView.comparing #plot-left { display: block; }
     PlotView #plot-message { width: 1fr; height: 1fr; content-align: center middle;
         color: $text-muted; }
-    PlotView #controls { height: 3; }
-    PlotView #controls Button { min-width: 5; margin: 0 1 0 0; }
-    PlotView #plot-label { width: 1fr; height: 3; content-align: left middle; }
+    PlotView #plot-preview { width: 1fr; height: 1fr; display: none; }
+    PlotView { layers: base hover; }
+    PlotView .hover { layer: hover; position: absolute; display: none; width: auto;
+        height: auto; max-width: 60; }
+    PlotView #hover { background: $surface; border: round $foreground; padding: 0 1; }
+    PlotView #hover-x, PlotView #hover-y { background: #3d3d3d; color: white; padding: 0 1; }
     """
 
     class Resized(Message):
         """The plot area changed size."""
 
     def compose(self) -> ComposeResult:
-        """Make the image, the message and the controls."""
-        with Container(id="plot-area"):
+        """Make the framed plot area (images, message, preview) and the hover boxes."""
+        with Horizontal(id="plot-area", classes="frame"):
+            yield KittyImage(id="plot-left")
             yield KittyImage(id="plot")
             yield Static(
                 "No plots yet: type a ggplot expression in the console.", id="plot-message"
             )
-        with Horizontal(id="controls"):
-            yield Button("◀", id="previous", tooltip="Previous plot (F2)")
-            yield Button("▶", id="next", tooltip="Next plot (F3)")
-            yield Static("", id="plot-label")
-            yield Button("save", id="save", tooltip="Save the plot (Ctrl-S)")
-            yield Button("zoom", id="zoom", tooltip="Plot takes the screen (F4)")
-            yield Button("dark", id="flavor", tooltip="Plot look: dark, light, none (F6)")
+            yield Static("", id="plot-preview")
+        yield Static("", id="hover", classes="hover")
+        yield Static("", id="hover-x", classes="hover")
+        yield Static("", id="hover-y", classes="hover")
 
     @property
     def image(self) -> KittyImage:
@@ -67,9 +76,39 @@ class PlotView(Vertical):
         return self.query_one("#plot", KittyImage)
 
     @property
+    def left_image(self) -> KittyImage:
+        """The image widget of the pinned plot, shown while comparing."""
+        return self.query_one("#plot-left", KittyImage)
+
+    @property
     def area(self) -> Size:
-        """The plot area's size in cells (the image's room, shown or not)."""
+        """The plot area's size in cells (the images' room, shown or not)."""
         return self.query_one("#plot-area").content_size
+
+    @property
+    def comparing(self) -> bool:
+        """Whether two plots are shown side by side."""
+        return self.has_class("comparing")
+
+    @property
+    def slot(self) -> Size:
+        """The room of one plot in cells: the area, or half of it less a gap when comparing."""
+        area = self.area
+        if not self.comparing:
+            return area
+        return Size(max((area.width - 1) // 2, 1), area.height)
+
+    def compare(self, on: bool) -> None:
+        """Show the pinned plot beside the current one, or only the current one.
+
+        Parameters
+        ----------
+        on : bool
+            Whether to compare.
+        """
+        self.set_class(on, "comparing")
+        if not on:
+            self.left_image.blank()
 
     def message(self, text: str | None) -> None:
         """Show ``text`` instead of the image, or the image again when None.
@@ -80,6 +119,7 @@ class PlotView(Vertical):
             The message.
         """
         label = self.query_one("#plot-message", Static)
+        self.query_one("#plot-preview", Static).display = False
         if text is None:
             label.display = False
             self.image.display = True
@@ -89,19 +129,185 @@ class PlotView(Vertical):
             label.update(text)
             label.display = True
 
+    def preview(self, text: Text) -> None:
+        """Show a half-block preview instead of the image (no Kitty graphics).
+
+        Parameters
+        ----------
+        text : Text
+            The preview (``half_blocks.half_block_text``).
+        """
+        self.image.blank()
+        self.image.display = False
+        self.query_one("#plot-message", Static).display = False
+        preview = self.query_one("#plot-preview", Static)
+        preview.update(text)
+        preview.display = True
+
+    def show_hover(
+        self,
+        image: KittyImage,
+        tooltips: list[Tooltip],
+        cursor: tuple[float, float],
+        to_cells: Callable[[float, float], tuple[float, float]],
+    ) -> None:
+        """Show ``tooltips`` beside the cursor, and their axis tooltips on the panel edges.
+
+        Parameters
+        ----------
+        image : KittyImage
+            The image hovered.
+        tooltips : list of Tooltip
+            What is under the cursor (empty hides the boxes).
+        cursor : tuple of (float, float)
+            The pointer, in cells of the image.
+        to_cells : callable
+            Maps a scene pixel ``(x, y)`` to cells of the image.
+        """
+        if not tooltips:
+            self.hide_hover()
+            return
+        origin_x = image.region.x - self.region.x
+        origin_y = image.region.y - self.region.y
+        box = self.query_one("#hover", Static)
+        body = tooltip_text(tooltips)
+        if body is None:
+            box.display = False
+        else:
+            box.update(body)
+            box.display = True
+            width = min(max((len(line) for line in body.plain.split("\n")), default=0) + 4, 60)
+            height = body.plain.count("\n") + 3
+            x = origin_x + cursor[0] + 2
+            if x + width > self.size.width:
+                x = origin_x + cursor[0] - 2 - width  # the left side of the cursor
+            y = origin_y + cursor[1] + 1
+            if y + height > self.size.height:
+                y = origin_y + cursor[1] - height
+            box.styles.offset = (max(int(x), 0), max(int(y), 0))
+        lead = tooltips[0]
+        left, top, _, panel_height = lead.panel
+        for name, text in (("#hover-x", lead.axis_x), ("#hover-y", lead.axis_y)):
+            axis = self.query_one(name, Static)
+            if text is None:
+                axis.display = False
+                continue
+            axis.update(text)
+            axis.display = True
+            if name == "#hover-x":
+                column, row = to_cells(lead.x, top + panel_height)
+                x = origin_x + column - (len(text) + 2) / 2
+                y = origin_y + row
+            else:
+                column, row = to_cells(left, lead.y)
+                x = origin_x + column - (len(text) + 2)
+                y = origin_y + row
+            axis.styles.offset = (max(round(x), 0), max(int(y), 0))
+
+    def hide_hover(self) -> None:
+        """Hide the tooltip boxes."""
+        for box in self.query(".hover"):
+            box.display = False
+
     def label(self, text: str) -> None:
-        """Set the text beside the arrows (``plot 2/5``).
+        """Set the frame's title (``plot 2/5 · title``).
 
         Parameters
         ----------
         text : str
-            The label.
+            The label; plain text (markup is not read).
         """
-        self.query_one("#plot-label", Static).update(text)
+        self.query_one("#plot-area").border_title = Text(text) if text else ""
+
+    def actions(self, *, zoomed: bool, comparing: bool, style: str) -> None:
+        """Show the plot's actions in the frame's bottom edge, as clickable words.
+
+        Parameters
+        ----------
+        zoomed : bool
+            Whether the plot has the screen (the zoom word says ``unzoom``).
+        comparing : bool
+            Whether two plots are side by side (``uncompare``).
+        style : str
+            The plot look, the last word (a click gives the next look).
+        """
+        words = [
+            ("previous", "◀"),
+            ("next", "▶"),
+            ("save", "save"),
+            ("zoom", "unzoom" if zoomed else "zoom"),
+            ("compare", "uncompare" if comparing else "compare"),
+            ("browse", "browser"),
+            ("flavor", style),
+        ]
+        self.query_one("#plot-area").border_subtitle = " ".join(
+            f"[@click=app.{action}]{word}[/]" for action, word in words
+        )
 
     def on_resize(self, event: events.Resize) -> None:
         """Tell the app the plot area changed size."""
         self.post_message(self.Resized())
+
+
+def tooltip_text(tooltips: list[Tooltip]) -> Text | None:
+    """Return the general tooltips' text: a marker bar, a bold title and label/value lines.
+
+    Several hits (stacked bars, lines along x) are separated by a blank line.
+
+    Parameters
+    ----------
+    tooltips : list of Tooltip
+        The hits.
+
+    Returns
+    -------
+    Text or None
+        The box's text, or None when only axis tooltips are to be shown.
+    """
+    blocks: list[Text] = []
+    for tooltip in tooltips:
+        rows: list[Text] = []
+        if tooltip.title is not None:
+            rows.append(Text(tooltip.title, style="bold"))
+        labels = [line.label for line in tooltip.lines if line.label]
+        width = max((len(label) for label in labels), default=0)
+        for line in tooltip.lines:
+            if line.label:
+                rows.append(Text.assemble((line.label.ljust(width), "bold"), "  ", line.value))
+            else:
+                rows.append(Text(line.value))
+        rows.extend(Text(value) for value in tooltip.side)
+        if not rows:
+            continue
+        marker = _marker_style(tooltip.marker)
+        block = Text()
+        for number, row in enumerate(rows):
+            if number:
+                block.append("\n")
+            if marker is not None:
+                block.append("▌ ", style=marker)
+            block.append_text(row)
+        blocks.append(block)
+    if not blocks:
+        return None
+    return Text("\n\n").join(blocks)
+
+
+def _marker_style(color: str | None) -> str | None:
+    """Return a rich style for a tooltip marker's CSS color (``#rrggbb[aa]``, ``rgb[a](...)``)."""
+    if not color:
+        return None
+    color = color.strip()
+    if color.startswith("#") and len(color) in (7, 9):
+        return color[:7]
+    if color.startswith(("rgb(", "rgba(")):
+        parts = color[color.index("(") + 1 : color.rindex(")")].split(",")
+        try:
+            red, green, blue = (round(float(part)) for part in parts[:3])
+        except ValueError:
+            return None
+        return f"rgb({red},{green},{blue})"
+    return None
 
 
 def column_label(name: str, dtype: object, nulls: int) -> Text:
@@ -177,8 +383,8 @@ class DataView(Vertical):
             self.x = x
             self.y = y
 
-    def __init__(self, *, id: str | None = None) -> None:
-        super().__init__(id=id)
+    def __init__(self, *, id: str | None = None, classes: str | None = None) -> None:
+        super().__init__(id=id, classes=classes)
         self.frame: pl.DataFrame | None = None
         self.variable: str | None = None
         self.scatter_x: str | None = None
@@ -274,8 +480,8 @@ class HelpView(VerticalScroll):
 
     DEFAULT_CSS = "HelpView #help-text { width: 1fr; }"
 
-    def __init__(self, *, id: str | None = None) -> None:
-        super().__init__(id=id)
+    def __init__(self, *, id: str | None = None, classes: str | None = None) -> None:
+        super().__init__(id=id, classes=classes)
         self.title_text = ""
         self.page = ""
         self._width = 0
@@ -350,8 +556,8 @@ class VariablesView(Vertical):
             super().__init__()
             self.variable = variable
 
-    def __init__(self, *, id: str | None = None) -> None:
-        super().__init__(id=id)
+    def __init__(self, *, id: str | None = None, classes: str | None = None) -> None:
+        super().__init__(id=id, classes=classes)
         self.items: list[Variable] = []
 
     def compose(self) -> ComposeResult:

@@ -25,8 +25,9 @@ changes size.
     or `uv add "ggrust[workspace]"`. Without it, `ggrust` says how to install it and
     opens the classic workspace (below) instead.
 - **A terminal with Kitty graphics**, such as [Ghostty](https://ghostty.org), Kitty or
-  WezTerm, to see plots. In other terminals the workspace runs, but the Plots tab
-  says it cannot show images (`save` still works).
+  WezTerm, to see plots sharp. In other terminals the Plots tab shows a coarse
+  preview in colored half blocks, and `browse()` (or `browser` under the plot) opens
+  the plot in the web browser; `save` works everywhere.
 
 ## Start it
 
@@ -105,19 +106,39 @@ They exist only in the workspace console; `from ggrust import *` does not add th
 | `save(filename, w=None, h=None)` | Save the plot on screen at the tab's size (or `w` x `h` pixels); the extension picks the format, as in `ggsave`. |
 | `style(name)` | How plots with no flavor of their own look: `"dark"`, `"light"` or `"none"`. |
 | `clear()` | Empty the plot history. |
+| `edit(path)` | Open a script in the Script editor above the console (a new file is written on the first Ctrl-S). |
+| `browse()` | Open the plot on screen in the web browser, interactive (tooltips, zoom), at the tab's size. Over SSH, where no browser opens, it prints the page's path. |
 
 `input()` cannot read in the console (the kernel has no stdin) and raises
 `WorkspaceError`.
 
 ## The tabs
 
-**Plots** shows the plot on screen, with ◀ ▶ through the history, `save`, `zoom` and
-the flavor button. Plots that set no flavor get `flavor_high_contrast_dark()` (or
+The workspace draws in the terminal's own colors on its own background, every
+region in a thin dim frame with its name in the top edge (the frame with the focus
+is a little brighter), as the classic pane frames its plot.
+
+**Plots** shows the plot on screen in a frame titled `plot 3/5 · <its title>`. The
+words in the frame's bottom edge are clickable: ◀ ▶ through the history, `save`,
+`zoom`, `compare`, `browser` and the plot look (dark, light, none). Plots that set no flavor get `flavor_high_contrast_dark()` (or
 the light one, when the terminal background is light) and `flavor_transparent()`, so
 they sit on the terminal's background; their theme's own text colors give way to the
 flavor's, so text a library colors near-black stays readable. `save` writes the plot
 as you made it, without that look. The workspace keeps the images of the last 12
 plots seen; older ones are drawn again when you go back to them.
+
+**Hover**: move the mouse over a plot to see its tooltips, as in the HTML output: the
+same lines (`layer_tooltips()`, or the default ones), the marker color, and the axis
+values on the panel's edges; bars and lines show every series at the cursor's x.
+`tooltips="none"` turns them off. Terminals that report the mouse in pixels (Ghostty,
+Kitty, WezTerm) place it to the pixel; others to the cell. The kernel builds the
+targets with the plot; the first hover over a plot fetches and indexes them (about 0.1 s for
+100,000 points, later while a block runs), and after that a hover answers in a few
+milliseconds.
+
+**Compare** (F7 or `compare` under the plot) pins the plot on screen on the left and
+shows the others beside it, both at half the tab's width: F2/F3 change the right
+one, new plots appear on the right. F7 again shows one plot. Needs Kitty graphics.
 
 **Data** shows `show(frame)` as a scrollable table: the frame's name, its row and
 column count, and each column's type and null count in the header (in yellow when
@@ -146,6 +167,21 @@ values with their type and a short value. Enter on a name opens it: a frame in t
 Data tab, a plot in the Plots tab, the help of a function, class or module, and the
 value of anything else (each runs its code in the console: `show(cars)`).
 
+## The script editor
+
+`edit("analysis.py")` opens a script above the console, with line numbers and Python
+highlighting, as RStudio's source pane:
+
+| Key | What it does |
+|---|---|
+| Ctrl-Enter (or F9) | Run the selection, or else the whole statement under the cursor (a `for` line runs its block, a decorator its function) in the console, then move to the next statement. The code goes to the history too. |
+| Ctrl-S | Save the script (the title shows `●` while there are unsaved changes). |
+| F8 | Move between the script and the console. |
+| Ctrl-W | Close the script; with unsaved changes, a second Ctrl-W drops them. |
+
+Ctrl-Q with unsaved changes in the script only warns; a second Ctrl-Q quits. Files
+over 5 MB or not in UTF-8 are not opened (`ScriptError` in the console).
+
 ## Keys
 
 | Key | What it does |
@@ -155,7 +191,9 @@ value of anything else (each runs its code in the console: `show(cars)`).
 | F4 | Zoom: the tabs take the whole screen (the plot is drawn again at that size); F4 again gives the console back. |
 | F5 | Restart the kernel. |
 | F6 | Next plot look: dark, light, none. |
-| Ctrl-S | Save the plot on screen as `ggrust-plot-<n>.png` (runs `save(...)` in the console). |
+| F7 | Compare: pin the plot on screen beside the others; again to stop. |
+| F8 | Move between the script editor and the console. |
+| Ctrl-S | Save the plot on screen as `ggrust-plot-<n>.png` (runs `save(...)` in the console); in the script editor, save the script. |
 | Ctrl-P | Command palette, with the same actions. |
 | Ctrl-Q | Quit. |
 

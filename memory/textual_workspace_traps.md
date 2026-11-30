@@ -19,3 +19,11 @@ the MRO, so a subclass's `on_mount` does not replace the base one. Use pilot +
 **Also (W2):** `DOMNode.watch` is a Textual method (reactive watchers, `watch_<name>`
 too): name a flag `script_watched`, not `watch`. Before adding any attribute to an
 `App`/`Widget` subclass, grep `textual/` for `def <name>` as well as `self.<name>`.
+
+**Also (W3):** Textual already enables SGR-Pixels mouse (1016) when the terminal
+answers the in-band resize query (2048): `MouseMove.pointer_x/y` are then sub-cell
+floats; do not parse mouse escapes yourself. Any "asked for, waiting" set (renders,
+tooltips) must drop an entry when its answer comes, or a later identical request is
+skipped forever (hover went dead after F6 cycled back to the first look). Textual's
+`export_screenshot` sizes runs by code points, so Kitty placeholder cells (3 code
+points, 1 cell) look stretched in the SVG: an export artifact, not a layout bug.

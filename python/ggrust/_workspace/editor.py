@@ -19,17 +19,71 @@ import warnings
 from dataclasses import dataclass, field
 from typing import ClassVar, Literal
 
+from rich.style import Style
 from rich.text import Text
 from textual import events
 from textual.binding import Binding, BindingType
 from textual.message import Message
 from textual.widgets import Input, OptionList, TextArea
 from textual.widgets.option_list import Option
+from textual.widgets.text_area import TextAreaTheme
 
 from ggrust._pane_repl import dedent_block
 from ggrust._workspace.completion import Candidate, candidates, code_before, fragment
 
 INDENT = "    "
+
+
+def _ansi_syntax() -> TextAreaTheme:
+    """Python highlighting in the terminal's own colors (readable on dark and light).
+
+    The same colors as the console's echo (Rich's ``ansi_dark`` / ``ansi_light``
+    Syntax): keywords magenta, strings yellow, numbers blue, comments dim.
+    """
+    keyword = Style(color="magenta")
+    name = Style(color="green")
+    number = Style(color="blue")
+    names = ("function", "function.call", "method", "method.call", "class", "constructor")
+    types = ("type", "type.builtin", "type.class")
+    keywords = (
+        "keyword",
+        "keyword.function",
+        "keyword.return",
+        "keyword.operator",
+        "conditional",
+        "repeat",
+        "exception",
+        "include",
+    )
+    styles: dict[str, Style] = {
+        "comment": Style(color="bright_black", italic=True),
+        "string": Style(color="yellow"),
+        "string.documentation": Style(color="yellow"),
+        "number": number,
+        "float": number,
+        "boolean": number,
+        "constant.builtin": number,
+        **dict.fromkeys(keywords, keyword),
+        **dict.fromkeys(names + types, name),
+    }
+    return TextAreaTheme("ggrust-ansi", syntax_styles=styles)
+
+
+ANSI_SYNTAX = _ansi_syntax()
+
+
+def use_ansi_syntax(area: TextArea) -> None:
+    """Highlight ``area`` with ``ANSI_SYNTAX``.
+
+    Parameters
+    ----------
+    area : TextArea
+        The editor (the console's or the script's).
+    """
+    area.register_theme(ANSI_SYNTAX)
+    area.theme = ANSI_SYNTAX.name
+
+
 _DEDENT_AFTER = re.compile(r"^\s*(return|pass|break|continue|raise)\b")
 Completeness = Literal["complete", "incomplete", "invalid"]
 
@@ -338,11 +392,12 @@ class CodeEditor(TextArea):
             super().__init__()
             self.source = source
 
-    def __init__(self, *, id: str | None = None) -> None:
+    def __init__(self, *, id: str | None = None, classes: str | None = None) -> None:
         super().__init__(
             "",
             language="python" if _has_python_highlighting() else None,
             id=id,
+            classes=classes,
             show_line_numbers=False,
             tab_behavior="indent",
             soft_wrap=True,
@@ -350,6 +405,7 @@ class CodeEditor(TextArea):
         self.indent_width = len(INDENT)
         self.indent_type = "spaces"
         self.match_cursor_bracket = True
+        use_ansi_syntax(self)
         self.run_history = History()
         self._search_saved = ""
         self.completion_namespace: dict[str, object] | None = None  # ggrust's names when None

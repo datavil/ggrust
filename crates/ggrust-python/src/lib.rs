@@ -766,6 +766,34 @@ mod _ggrust {
         Ok((PyBytes::new(python, &bytes), warnings))
     }
 
+    /// A figure as PNG and its hover tooltips as JSON, from one build, for the
+    /// terminal workspace's hover. Arguments as `render` (the PNG at `scale`, 96
+    /// dpi). Returns the PNG, the JSON (the payload HTML output embeds, targets in
+    /// layout pixels) and the build warnings. The GIL is released while building.
+    #[pyfunction]
+    #[pyo3(signature = (spec_json, frames, scale, functions=None))]
+    fn render_png_with_tooltips<'py>(
+        python: Python<'py>,
+        spec_json: &str,
+        frames: Vec<AnyRecordBatch>,
+        scale: f64,
+        functions: Option<Vec<Py<PyAny>>>,
+    ) -> PyResult<(Bound<'py, PyBytes>, String, Vec<String>)> {
+        let functions = axis_functions(functions);
+        let frames = frames
+            .into_iter()
+            .map(to_frame)
+            .collect::<PyResult<Vec<_>>>()?;
+        let spec_json = spec_json.to_owned();
+        let (png, json, warnings) = python
+            .detach(move || {
+                let figure = figure_with_functions(&spec_json, &functions)?;
+                ggrust_core::grid::png_with_tooltips(&figure, &frames, scale, SCREEN_DPI)
+            })
+            .map_err(to_python_error)?;
+        Ok((PyBytes::new(python, &png), json, warnings))
+    }
+
     /// Plan and render an animated plot (`animate()`, `anim_save()`).
     ///
     /// Arguments as `render`. `output` is `"gif"`, `"apng"`, `"html"` (notebook

@@ -62,6 +62,7 @@ All other docs (backlog, audits, cellestial notes): index in [notes/README.md](n
 | No `position_dodgev()` | Not ported (2026-11-14, user, lp6.2): deprecated in lets-plot 4.11; `position_dodge` stays the dodge. |
 | Single-value continuous legends | One key at the value, as ggplot2, not lets-plot's ~5 near-identical keys (#1267; 2026-11-14, user, lp6.2). See deviations.md. |
 | Animation (gganimate) | Agreed with the user (2026-11-14): gganimate's API (`transition_*`, `ease_aes`, `animate`, `anim_save`) composed with `+`; outputs HTML player, GIF (`gif` + `color_quant` crates) and APNG, no MP4; a plot with a transition animates when displayed, as gganimate's `print`; HTML frames are SVG, PNG when the scene uses the canvas path; scope an0 to an3, the rest on request. Trimmed by the user (2026-11-14): an4 is only `enter_fade`/`exit_fade`, `enter_grow`/`exit_shrink`, `shadow_mark`, `shadow_wake`; the other enter/exit effects, `shadow_trail`, the views (an5), the other transitions, player tooltips and MP4 are dropped to `notes/backlog.md`; an6 (performance) stays on request. See `notes/plans/animation.md`. |
+| Terminal workspace | Lives in its own repo and package, ggtui (github.com/datavil/ggtui), not in ggrust (2026-11-30, user). ggrust's only hook is the public `to_png_with_tooltips`; ggrust keeps no terminal helper. The prototype branch is kept as the tag `archive/terminal-graphics`. See notes/archive/workspace-split.md. |
 
 ## Scope: what cellestial actually uses
 

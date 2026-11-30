@@ -23,7 +23,9 @@ Status: **live** = still drives work, **done** = finished, kept for the record,
 | [plans/coord-polar-design.md](plans/coord-polar-design.md) | Design of `coord_polar`: bend the finished scene (option B, chosen) | done |
 | [cellestial/cellestial_workarounds.md](cellestial/cellestial_workarounds.md) | Maps ggrust features to cellestial workarounds they replace; add a row whenever a step removes one | live |
 | [audits/dep_port_audit.md](audits/dep_port_audit.md) | Read-only audit of cellestial's third-party dependencies and what ggrust must port (2026-11-08) | done |
-| [archive/](archive/) | Superseded docs go here (empty) | |
+| [archive/workspace-app.md](archive/workspace-app.md) | Plan for the full-screen terminal workspace app (2026-11-30); built, now in ggtui | archived |
+| [archive/workspace-split.md](archive/workspace-split.md) | Plan that moved the terminal workspace out of ggrust into ggtui, stages 1 to 4 (2026-11-30) | done |
+| [archive/](archive/) | Superseded docs go here | |
 
 Benchmarks: [benchmarks/README.md](../benchmarks/README.md) and the results index
 [benchmarks/results/README.md](../benchmarks/results/README.md).

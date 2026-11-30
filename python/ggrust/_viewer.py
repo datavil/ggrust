@@ -15,7 +15,8 @@ and the viewer on the right.
 
 Plots that set no flavor of their own get ``flavor_high_contrast_dark()`` (or the
 light one, after asking the terminal for its background) and ``flavor_transparent()``,
-so they sit on the terminal's background. Messages travel pickled over a socket only
+so they sit on the terminal's background; text colors set in their theme give way
+to the flavor's. Messages travel pickled over a socket only
 the user can open (in a 0700 directory of the user's own); the client checks the
 directory and socket are the user's before it connects, and reads replies with a
 restricted unpickler. Does not: work without Kitty graphics, or handle tmux.
@@ -961,7 +962,44 @@ def styled(plot: PlotSpec | SupPlotsSpec, style: PaneStyle) -> PlotSpec | SupPlo
     if style == "none" or "flavor" in theme:
         return plot
     flavor = flavor_high_contrast_dark() if style == "dark" else flavor_high_contrast_light()
-    return plot + flavor + flavor_transparent()
+    return _without_text_colors(plot) + flavor + flavor_transparent()
+
+
+# Theme options holding a text element: ``text``, ``plot_title``, ``axis_text_x``, ...
+_TEXT_ELEMENT = re.compile(r"(?:^|_)(?:text|title|subtitle|caption|tag)(?:_|$)")
+
+
+def _without_text_colors(plot: PlotSpec | SupPlotsSpec) -> PlotSpec | SupPlotsSpec:
+    """Return ``plot`` without the colors its theme gives to text, so the flavor's show.
+
+    A flavor only colors what the theme leaves unset, so text a plot colors itself
+    (cellestial's near-black ``#1f1f1f``) would stay dark on the dark pane. Figures of
+    a grid get the same, except those with a flavor of their own. ``plot`` is unchanged.
+    """
+    from ggrust.plot.core import PlotSpec
+
+    def strip(theme: dict[str, object]) -> dict[str, object]:
+        return {
+            key: (
+                {name: value for name, value in element.items() if name != "color"}
+                if isinstance(element, dict) and _TEXT_ELEMENT.search(key)
+                else element
+            )
+            for key, element in theme.items()
+        }
+
+    if isinstance(plot, PlotSpec):
+        copy = PlotSpec.duplicate(plot)
+    else:
+        copy = plot
+        for cell, figure in enumerate(plot.figures):
+            if figure is not None and "flavor" not in (figure.as_dict().get("theme") or {}):
+                copy = copy.with_figure(cell, _without_text_colors(figure))
+        copy = type(plot).duplicate(copy)
+    theme = copy.props().get("theme")
+    if isinstance(theme, dict):
+        copy.props()["theme"] = strip(theme)
+    return copy
 
 
 _OSC_11_REPLY = re.compile(r"\x1b\]11;rgb:([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+)")

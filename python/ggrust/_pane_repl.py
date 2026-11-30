@@ -12,8 +12,10 @@ Experimental, part of the terminal workspace (``TERMINAL_VERSION`` in
 
 from __future__ import annotations
 
+import ast
 import builtins
 import code
+import codeop
 import contextlib
 import inspect
 import keyword
@@ -319,19 +321,100 @@ def _report_plot(plot: PlotSpec | SupPlotsSpec) -> None:
 
 def install_displayhook() -> None:
     """Send plots typed at the REPL to the pane; everything else prints as usual."""
-    from ggrust.plot.core import PlotSpec
-    from ggrust.plot.subplots import SupPlotsSpec
-
     previous: Callable[[object], None] = sys.displayhook
 
     def hook(value: object) -> None:
-        if not isinstance(value, PlotSpec | SupPlotsSpec):
+        if not _send_plot(value):
             previous(value)
-            return
-        setattr(builtins, "_", value)  # noqa: B010  # like the default hook: ``_`` is the last plot
-        _report_plot(value)
 
     sys.displayhook = hook
+
+
+def _send_plot(value: object) -> bool:
+    """Send ``value`` to the pane when it is a plot; return whether it was one."""
+    from ggrust.plot.core import PlotSpec
+    from ggrust.plot.subplots import SupPlotsSpec
+
+    if not isinstance(value, PlotSpec | SupPlotsSpec):
+        return False
+    setattr(builtins, "_", value)  # noqa: B010  # like the default hook: ``_`` is the last plot
+    _report_plot(value)
+    return True
+
+
+# --- every plot of a pasted block -----------------------------------------------
+
+_SEND_PLOT = "__ggrust_send_plot__"
+
+
+def _send_plots(module: ast.Module) -> ast.Module:
+    """Wrap each top-level expression of ``module`` so a plot it gives goes to the pane.
+
+    ``x`` becomes ``__ggrust_send_plot__(x)``, with the same line numbers. Other values
+    are dropped as before, so only plots change.
+    """
+    body: list[ast.stmt] = []
+    for statement in module.body:
+        if isinstance(statement, ast.Expr):
+            call = ast.Call(ast.Name(_SEND_PLOT, ast.Load()), [statement.value], [])
+            statement = ast.copy_location(ast.Expr(ast.copy_location(call, statement)), statement)
+        body.append(statement)
+    return ast.fix_missing_locations(ast.Module(body, module.type_ignores))
+
+
+class _PlotCompile(codeop.Compile):
+    """``codeop.Compile`` that sends the plots of a block's earlier statements to the pane.
+
+    typeshed's ``Compile.__call__`` lacks the ``flags`` and keyword arguments that
+    ``codeop`` and ``_pyrepl`` pass at runtime, hence the ``ty: ignore`` comments.
+    """
+
+    def __call__(  # ty: ignore[invalid-method-override]
+        self, source: object, filename: str, symbol: str, flags: int = 0, **kwargs: object
+    ) -> object:
+        if symbol == "exec" and isinstance(source, ast.Module):
+            source = _send_plots(source)
+        call = super().__call__
+        return call(source, filename, symbol, flags, **kwargs)  # ty: ignore[invalid-argument-type, too-many-positional-arguments]
+
+
+def install_every_plot() -> bool:
+    """Make the new REPL (``_pyrepl``) send every plot of a pasted block to the pane.
+
+    Python displays only a block's last statement: the new REPL compiles the others in
+    ``exec`` mode, so their plots never reach the display hook. This hooks that compile.
+    The basic REPL runs each pasted line on its own, so it needs nothing.
+
+    Returns
+    -------
+    bool
+        False when the new REPL's private API is not there, so nothing was changed.
+    """
+    try:
+        from _pyrepl.console import (  # ty: ignore[unresolved-import]
+            InteractiveColoredConsole,
+        )
+
+        run = InteractiveColoredConsole.runsource
+    except (ImportError, AttributeError):
+        return False
+
+    def runsource(
+        self: code.InteractiveConsole,
+        source: str,
+        filename: str = "<input>",
+        symbol: str = "single",
+    ) -> bool:
+        compiler = self.compile.compiler
+        if not isinstance(compiler, _PlotCompile):
+            replacement = _PlotCompile()
+            replacement.flags = compiler.flags  # keep the ``__future__`` flags seen so far
+            self.compile.compiler = replacement
+        return run(self, source, filename, symbol)
+
+    setattr(builtins, _SEND_PLOT, _send_plot)
+    InteractiveColoredConsole.runsource = runsource
+    return True
 
 
 # --- keyword completion ---------------------------------------------------------
@@ -825,6 +908,7 @@ def start() -> Pane:
     install_prompt()  # before the dividers, which wrap ``sys.ps1``
     install_dividers()
     install_dedent()
+    install_every_plot()
     print(repl_banner())
     return Pane()
 

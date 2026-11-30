@@ -75,7 +75,9 @@ them). They exist only in the workspace REPL; `from ggrust import *` does not ad
 
 Plots that set no flavor get `flavor_high_contrast_dark()` (or the light one, when the
 terminal background is light) and `flavor_transparent()`, so they sit on the
-terminal's background. `save` writes the plot as you made it, without that look.
+terminal's background. Their theme's own text colors give way to the flavor's, so
+text a library colors near-black stays readable on a dark terminal; other colors
+stay. `save` writes the plot as you made it, without that look.
 
 `last()` brings back plots whose data is polars, numpy or plain Python. A plot that
 holds anything else (pandas data, a function such as a `sec_axis` transform) stays in

@@ -1222,3 +1222,67 @@ def test_new_repl_input_is_dedented(monkeypatch: pytest.MonkeyPatch) -> None:
         == "a = 1\nb = 2"
     )
     assert seen == ["True"]  # the completeness check sees the dedented text
+
+
+def test_new_repl_sends_every_plot_of_a_block(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    console_module = pytest.importorskip("_pyrepl.console")
+    import builtins
+
+    from ggrust import _pane_repl, geom_bar, geom_line, geom_point, ggplot
+
+    sent: list[object] = []
+    monkeypatch.setattr(_pane_repl, "_report_plot", sent.append)
+    monkeypatch.setattr(sys, "displayhook", sys.displayhook)
+    monkeypatch.setattr(builtins, "_", None, raising=False)
+    monkeypatch.setattr(builtins, "__ggrust_send_plot__", None, raising=False)
+    monkeypatch.setattr(
+        console_module.InteractiveColoredConsole,
+        "runsource",
+        console_module.InteractiveColoredConsole.runsource,
+    )
+    _pane_repl.install_displayhook()
+    assert _pane_repl.install_every_plot()
+
+    first = ggplot() + geom_point()
+    second = ggplot() + geom_line()
+    third = ggplot() + geom_bar()
+    namespace = {"first": first, "second": second, "third": third}
+    console = console_module.InteractiveColoredConsole(namespace)
+    console.runsource("first\nx = 1\n41 + 1\nsecond; third\nx")
+    assert sent == [first, second, third]  # in order, each once
+    assert capsys.readouterr().out == "1\n"  # other values: only the last is printed
+    assert namespace["x"] == 1
+
+    console.runsource("first\n1 / 0\nsecond")
+    assert sent[-1] is first  # the block stops at the error, as before
+    assert "line 2" in capsys.readouterr().err  # tracebacks keep their line numbers
+
+
+def test_pane_style_replaces_the_text_colors_a_plot_sets() -> None:
+    from ggrust import element_rect, element_text, flavor_darcula, gggrid, ggplot, theme
+
+    text = element_text(color="#1f1f1f", family="Arial")
+    plot = ggplot() + theme(
+        text=text,
+        axis_title_x=element_text(color="#3f3f3f"),
+        panel_border=element_rect(color="red"),
+    )
+    dressed = _viewer.styled(plot, "dark").as_dict()["theme"]
+    assert dressed["flavor"] == "high_contrast_dark"
+    assert dressed["text"] == {"family": "Arial", "blank": False}  # the flavor's ink now
+    assert "color" not in dressed["axis_title_x"]
+    assert dressed["panel_border"]["color"] == "red"  # only text loses its color
+    assert plot.as_dict()["theme"]["text"]["color"] == "#1f1f1f"  # the plot is unchanged
+
+    own = plot + flavor_darcula()
+    assert _viewer.styled(own, "dark") is own  # a plot with its own flavor stays as it is
+    assert _viewer.styled(plot, "none") is plot
+
+    grid = gggrid([plot, None, own]) + theme(title=element_text(color="#111111"))
+    figures = _viewer.styled(grid, "light").as_dict()
+    assert "color" not in figures["theme"]["title"]
+    assert "color" not in figures["figures"][0]["theme"]["text"]
+    assert figures["figures"][2]["theme"]["text"]["color"] == "#1f1f1f"  # its own flavor
+    assert grid.as_dict()["theme"]["title"]["color"] == "#111111"

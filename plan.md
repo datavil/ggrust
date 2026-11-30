@@ -619,15 +619,6 @@ Detail: [notes/plans/animation.md](notes/plans/animation.md). Every step is a de
   meaning of `+ theme()`, and code that no longer runs on lets_plot. Update the deviations.md
   row "Changing one cell of a grid" (today: "No add-to-all-plots operator").
 
-### Phase 15: terminal workspace (experimental, 0.x) (2026-11-30)
-
-- [x] 15.1 **Terminal workspace 0.1.0.** `ggrust` opens a Ghostty window with a Python REPL
-  and a Kitty-graphics plot pane (`_viewer.py`, `_pane_repl.py`, `_pane_pages.py`, `_cli.py`).
-  The user decided it does not follow the v1 freeze: experimental, its own 0.x version
-  (`TERMINAL_VERSION`), listed under "Experimental features" in `docs/guide/stability.md`.
-  Guide: `docs/guide/terminal.md`. Before merging: client-side socket trust checks and a
-  restricted reply unpickler, a clean exit on Windows.
-
 ## Performance strategy (honest)
 
 - Biggest structural win: lets-plot serializes data to JSON in Python, then parses it in Kotlin/JS.

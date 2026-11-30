@@ -43,10 +43,6 @@ paste it into a notebook and run it.
 
     SVG, PNG, PDF and HTML files at the size you need.
 
--   [:lucide-terminal: **Terminal workspace**](terminal.md)
-
-    A Python REPL beside a plot pane in Ghostty. Experimental.
-
 -   [:lucide-arrow-right-left: **Migrating from lets-plot**](../migration.md)
 
     What changes when you swap the import.

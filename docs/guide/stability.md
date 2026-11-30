@@ -57,15 +57,6 @@ still change in a minor release, with a note in the changelog.
 - **Animation:** `animate`, `Animation`, `anim_save`, `last_animation`, `transition_*`,
   `enter_*`, `exit_*`, `shadow_*` and `ease_aes`.
 
-## Experimental features
-
-Experimental features are usable but still taking shape. They are not covered by this
-promise at all.
-
-- **Terminal workspace:** the `ggrust` command and `ggrust pane`. It is versioned on
-  its own (0.x, shown by `ggrust --version`), and its commands, keys and socket
-  protocol may change in any release. See [Terminal workspace](terminal.md).
-
 ## Deprecation
 
 Before a stable name or parameter is removed, it keeps working for at least one minor

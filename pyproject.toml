@@ -28,9 +28,6 @@ dependencies = [
     "polars>=1.30",
 ]
 
-[project.scripts]
-ggrust = "ggrust._cli:main"
-
 [project.urls]
 Repository = "https://github.com/datavil/ggrust"
 

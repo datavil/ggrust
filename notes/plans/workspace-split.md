@@ -103,6 +103,17 @@ Done when: released on PyPI with the new function, `cargo test` and pytest green
   renderer interface, with ggrust as the built-in renderer (hover only where the
   renderer gives targets). That leaves room for matplotlib and others later, since
   ggtui may become general purpose.
+  Notes for later (2026-11-30, not decided, to think about after the split):
+  - the hook replaces `_is_plot` in `worker.py` and `variables.py` with a table of
+    "recognise this type, render to PNG at w x h px";
+  - matplotlib through `savefig(format="png")` with the figure sized to the pane, plus
+    a worker matplotlib backend so `plt.show()` lands in the pane; plotnine through
+    `draw()` then the same; lets-plot through its PNG export (older versions need
+    `cairosvg`);
+  - other libraries get no hover and no ggrust flavor (a dark matplotlib style could
+    stand in), and resize re-renders are slower;
+  - the console's `from ggrust import *` owns `ggplot`, so others go by module
+    (`import plotnine as p9`).
 - Tests: `test_workspace_app.py`, the classic pane tests from `test_viewer.py`.
 - **Hover parity test.** It runs `js/ggrust.js` in node today. ggtui pins a copy of
   that file with the ggrust version it came from; the test skips with a clear message

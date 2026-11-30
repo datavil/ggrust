@@ -413,6 +413,10 @@ def test_show_puts_a_frame_in_the_data_tab() -> None:
         labels = [column.label.plain for column in table.columns.values()]
         assert labels == ["name\nstr · 1 null", "value\nf64 · 1 null"]
         assert table.get_row_at(1) == ["null", "2.0"]
+        # The two-line headers (name, then type) draw no lines: an underline would run
+        # under both lines and the cell's padding.
+        for component in ("header", "header-cursor", "header-hover"):
+            assert not table.get_component_rich_style(f"datatable--{component}").underline
         title = str(view.query_one("#data-title", Static).render())
         assert "frame" in title and "3 rows x 2 columns" in title
         done = await _run_block(app, pilot, "show(pl.LazyFrame({'x': range(20_000)}), name='big')")

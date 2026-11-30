@@ -238,10 +238,10 @@ class Workspace(App[None]):
     #side TabPane { padding: 0; }
     DataView.frame, HelpView.frame, VariablesView.frame { padding: 0 1; }
     DataTable { background: ansi_default; }
-    DataTable > .datatable--header { background: ansi_default; color: ansi_default;
-        text-style: bold; }
-    DataTable > .datatable--header-cursor, DataTable > .datatable--header-hover {
-        background: ansi_default; color: ansi_default; text-style: bold underline; }
+    DataTable > .datatable--header, DataTable > .datatable--header-hover {
+        background: ansi_default; color: ansi_default; text-style: bold; }
+    DataTable > .datatable--header-cursor { background: ansi_default;
+        color: $ggrust-frame-focus; text-style: bold; }
     #status { height: 1; padding: 0 1; color: $ggrust-frame; background: ansi_default; }
     Screen.zoomed #console { display: none; }
     """

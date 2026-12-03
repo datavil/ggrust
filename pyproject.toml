@@ -45,12 +45,15 @@ dev = [
     "pyarrow>=26.0.0",
     "pytest>=8",
     "ruff>=0.15",
-    "ty>=0.0.43",
+    "ty>=1.0",
 ]
 docs = [
     "mkdocstrings-python>=2",
     "zensical>=0.0.74",
 ]
+
+[tool.ty.src]
+include = ["python"]
 
 [tool.maturin]
 manifest-path = "crates/ggrust-python/Cargo.toml"

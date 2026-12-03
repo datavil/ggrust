@@ -50,7 +50,7 @@ def _plot() -> PlotSpec:
 def _pixel(path: Path, xy: tuple[int, int] = CORNER) -> tuple[int, ...]:
     """The RGBA pixel of a saved image at ``xy``."""
     with Image.open(path) as image:
-        return image.convert("RGBA").getpixel(xy)  # ty: ignore[invalid-return-type]
+        return image.convert("RGBA").getpixel(xy)  # ty: ignore[invalid-explicit-return]
 
 
 def _panel_centre(path: Path, left: float = 0.0, width: float = 1.0) -> tuple[int, ...]:
@@ -61,7 +61,7 @@ def _panel_centre(path: Path, left: float = 0.0, width: float = 1.0) -> tuple[in
     with Image.open(path) as image:
         x = int(image.width * (left + 0.2 * width))
         y = int(image.height * 0.3)
-        return image.convert("RGBA").getpixel((x, y))  # ty: ignore[invalid-return-type]
+        return image.convert("RGBA").getpixel((x, y))  # ty: ignore[invalid-explicit-return]
 
 
 def test_flavor_transparent_clears_white_and_keeps_theme_colors(tmp_path: Path) -> None:

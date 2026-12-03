@@ -334,8 +334,8 @@ def _loess_fit(
     """Fitted values of statsmodels' ``lowess``, interpolated at ``xs`` (as lets_plot)."""
     try:
         import numpy as np
-        import statsmodels.api as sm  # ty: ignore[unresolved-import]
-        from scipy.interpolate import interp1d  # ty: ignore[unresolved-import]
+        import statsmodels.api as sm  # ty: ignore[import-not-found]
+        from scipy.interpolate import interp1d  # ty: ignore[import-not-found]
     except ImportError as error:
         message = (
             "residual_plot(method='loess') needs numpy, statsmodels and scipy "

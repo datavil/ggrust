@@ -141,9 +141,9 @@ def test_figure_level_features_apply_per_plot() -> None:
     assert grid.theme == {} and grid.labels == {"title": "Grid"}
     top = [grid[0], grid[1]]
     assert all(isinstance(plot, PlotSpec) for plot in top)
-    assert [plot.theme for plot in top] == [{"legend_position": "none"}] * 2  # ty: ignore[unresolved-attribute]
-    assert [plot.labels.get("title") for plot in top] == ["Plot"] * 2  # ty: ignore[unresolved-attribute]
-    assert grid[2].labels == {} and grid[2].theme == {}  # ty: ignore[unresolved-attribute]
+    assert [plot.theme for plot in top] == [{"legend_position": "none"}] * 2  # ty: ignore[missing-attribute]
+    assert [plot.labels.get("title") for plot in top] == ["Plot"] * 2  # ty: ignore[missing-attribute]
+    assert grid[2].labels == {} and grid[2].theme == {}  # ty: ignore[missing-attribute]
 
 
 def test_feature_kinds_and_feature_lists() -> None:

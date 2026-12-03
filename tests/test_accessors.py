@@ -443,7 +443,7 @@ def test_setitem_changes_one_cell_in_place() -> None:
     grid = gggrid([first, first, inner], ncol=2) + ggtitle("Title")
     before = SupPlotsSpec.duplicate(grid)
     grid[0] += geom_line()  # ty: ignore[unsupported-operator]
-    assert [layer.geom for layer in grid[0].layers] == ["point", "line"]  # ty: ignore[unresolved-attribute]
+    assert [layer.geom for layer in grid[0].layers] == ["point", "line"]  # ty: ignore[missing-attribute]
     assert first.layers[-1].geom == "point"  # the old figure is not changed
     assert before[0] is first  # earlier copies are not changed
     grid[1, 1] = line

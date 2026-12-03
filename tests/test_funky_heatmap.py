@@ -41,7 +41,7 @@ def _scores() -> pl.DataFrame:
 
 
 def _geoms(plot: object) -> list[str]:
-    return [layer["geom"] for layer in plot.as_dict()["layers"]]  # ty: ignore[unresolved-attribute]
+    return [layer["geom"] for layer in plot.as_dict()["layers"]]  # ty: ignore[missing-attribute]
 
 
 def _size(svg: str) -> tuple[float, float]:
@@ -259,7 +259,7 @@ def test_scale_column_false_keeps_values() -> None:
     raw = funky_heatmap(frame, column_info=column_info, legends=[], scale_column=False)
 
     def bar_widths(plot: object) -> list[float]:
-        layers = plot.as_dict()["layers"]  # ty: ignore[unresolved-attribute]
+        layers = plot.as_dict()["layers"]  # ty: ignore[missing-attribute]
         bars = [layer for layer in layers if layer["geom"] == "rect" and "fill" in layer["data"]]
         data = bars[0]["data"]
         return [high - low for low, high in zip(data["xmin"], data["xmax"], strict=True)]

@@ -26,15 +26,15 @@ def _ramp(value: float) -> tuple[float, float, float, float]:
 @pytest.fixture
 def matplotlib(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     colors = types.ModuleType("matplotlib.colors")
-    colors.ListedColormap = _Listed  # ty: ignore[unresolved-attribute]
+    colors.ListedColormap = _Listed  # ty: ignore[missing-attribute]
 
     def to_hex(color: tuple[float, ...]) -> str:
         return "#" + "".join(f"{round(channel * 255):02x}" for channel in color[:3])
 
-    colors.to_hex = to_hex  # ty: ignore[unresolved-attribute]
+    colors.to_hex = to_hex  # ty: ignore[missing-attribute]
     module = types.ModuleType("matplotlib")
-    module.colors = colors  # ty: ignore[unresolved-attribute]
-    module.colormaps = {"ramp": _ramp, "pair": _Listed()}  # ty: ignore[unresolved-attribute]
+    module.colors = colors  # ty: ignore[missing-attribute]
+    module.colormaps = {"ramp": _ramp, "pair": _Listed()}  # ty: ignore[missing-attribute]
     monkeypatch.setitem(sys.modules, "matplotlib", module)
     monkeypatch.setitem(sys.modules, "matplotlib.colors", colors)
     return module

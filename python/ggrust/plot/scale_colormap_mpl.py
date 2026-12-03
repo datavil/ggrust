@@ -34,8 +34,8 @@ class Colormap(Protocol):
 def _colormap_colors(cmap: str | Colormap) -> list[str]:
     """Return the hex colors of ``cmap``: a listed map's own, else 256 samples."""
     try:
-        import matplotlib  # ty: ignore[unresolved-import]
-        import matplotlib.colors  # ty: ignore[unresolved-import]
+        import matplotlib  # ty: ignore[import-not-found]
+        import matplotlib.colors  # ty: ignore[import-not-found]
     except ImportError as error:
         message = (
             "scale_*_cmapmpl needs matplotlib to resolve `cmap`: install it "

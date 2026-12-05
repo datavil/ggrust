@@ -2,7 +2,7 @@
 
 All notable changes to ggrust. Each version is also a [GitHub Release](https://github.com/datavil/ggrust/releases).
 
-## [Unreleased]
+## [1.3.0] - 2026-12-05
 
 ### Added
 

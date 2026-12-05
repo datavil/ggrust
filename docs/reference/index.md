@@ -235,6 +235,7 @@ Map data to `color` (lines, points, text) and `fill` (areas).
 | [`scale_color_cmapmpl()`](api/scale_color_cmapmpl.md) | Map ``color`` through a matplotlib color map. |
 | [`scale_color_viridis()`](api/scale_color_viridis.md) | Map ``color`` with a viridis-family color map. |
 | [`scale_color_brewer()`](api/scale_color_brewer.md) | Map ``color`` with a ColorBrewer palette. |
+| [`scale_color_dusk()`](api/scale_color_dusk.md) | Map ``color`` with ggrust's ``dusk`` palettes, built on an orange and a blue. |
 | [`scale_color_hue()`](api/scale_color_hue.md) | Qualitative colors evenly spaced around the HCL color wheel, for ``color``. |
 | [`scale_color_manual()`](api/scale_color_manual.md) | Your own colors for ``color``. |
 | [`scale_color_identity()`](api/scale_color_identity.md) | Use the data as colors (names or hex codes); no legend by default. |
@@ -253,6 +254,7 @@ Map data to `color` (lines, points, text) and `fill` (areas).
 | [`scale_fill_cmapmpl()`](api/scale_fill_cmapmpl.md) | Map ``fill`` through a matplotlib color map. |
 | [`scale_fill_viridis()`](api/scale_fill_viridis.md) | Map ``fill`` with a viridis-family color map. See ``scale_color_viridis``. |
 | [`scale_fill_brewer()`](api/scale_fill_brewer.md) | Map ``fill`` with a ColorBrewer palette. See ``scale_color_brewer``. |
+| [`scale_fill_dusk()`](api/scale_fill_dusk.md) | Map ``fill`` with ggrust's ``dusk`` palettes, built on an orange and a blue. |
 | [`scale_fill_hue()`](api/scale_fill_hue.md) | Qualitative colors evenly spaced around the HCL color wheel, for ``fill``. |
 | [`scale_fill_manual()`](api/scale_fill_manual.md) | Your own colors for ``fill``. |
 | [`scale_fill_identity()`](api/scale_fill_identity.md) | Use the data as fill colors; no legend by default. |
@@ -637,6 +639,7 @@ Other spellings of the functions above, as in ggplot2 and plotnine (not in lets-
 | [`scale_colour_d3()`](api/scale_colour_d3.md) | Alias of [`scale_color_d3()`](api/scale_color_d3.md). |
 | [`scale_colour_discrete()`](api/scale_colour_discrete.md) | Alias of [`scale_color_discrete()`](api/scale_color_discrete.md). |
 | [`scale_colour_distiller()`](api/scale_colour_distiller.md) | Alias of [`scale_color_distiller()`](api/scale_color_distiller.md). |
+| [`scale_colour_dusk()`](api/scale_colour_dusk.md) | Alias of [`scale_color_dusk()`](api/scale_color_dusk.md). |
 | [`scale_colour_gradient()`](api/scale_colour_gradient.md) | Alias of [`scale_color_gradient()`](api/scale_color_gradient.md). |
 | [`scale_colour_gradient2()`](api/scale_colour_gradient2.md) | Alias of [`scale_color_gradient2()`](api/scale_color_gradient2.md). |
 | [`scale_colour_gradientn()`](api/scale_colour_gradientn.md) | Alias of [`scale_color_gradientn()`](api/scale_color_gradientn.md). |

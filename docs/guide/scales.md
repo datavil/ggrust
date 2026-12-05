@@ -31,6 +31,33 @@ viridis palettes.
 maps the data to 0..1 before the palette, as ggplot2's, for example to put the middle
 of a gradient on a chosen value.
 
+### dusk palettes
+
+`scale_color_dusk` and `scale_fill_dusk` are ggrust's own palettes, built on an orange
+and a blue:
+
+| `palette` | For | Colors |
+|---|---|---|
+| `"distinct"` (default) | categories, chosen to stay apart | 30 |
+| `"rich"` | a few categories, hand-picked | 8 |
+| `"blue"`, `"orange"` | numbers, light to dark | gradient |
+| `"diverging"` | numbers around a `midpoint` (default 0) | gradient |
+
+```python
+from ggrust import *
+from ggrust.data import penguins
+
+(
+    ggplot(penguins, aes("flipper_length_mm", "body_mass_g", color="species"))
+    + geom_point(size=4, na_rm=True)
+    + scale_color_dusk()
+)
+```
+
+The first 8 `"distinct"` colors stay apart with red-green color blindness too; with
+more, colors get harder to tell apart, so label groups on the plot as well. More
+categories than a palette has is an error: colors are never repeated.
+
 ## Any aesthetic
 
 Every scale also has a generic form that names its aesthetic, as in lets-plot:

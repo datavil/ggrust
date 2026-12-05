@@ -27,6 +27,7 @@ from ggrust.plot.scale_color import (
     scale_fill_grey,
 )
 from ggrust.plot.scale_colormap_mpl import scale_color_cmapmpl
+from ggrust.plot.scale_dusk import scale_color_dusk
 from ggrust.plot.scale_extra import (
     scale_alpha_ordinal,
     scale_color_distiller,
@@ -71,6 +72,7 @@ __all__ = [
     "scale_colour_d3",
     "scale_colour_discrete",
     "scale_colour_distiller",
+    "scale_colour_dusk",
     "scale_colour_gradient",
     "scale_colour_gradient2",
     "scale_colour_gradientn",
@@ -126,6 +128,7 @@ scale_colour_nejm = scale_color_nejm
 scale_colour_npg = scale_color_npg
 scale_colour_ordinal = scale_color_ordinal
 scale_colour_viridis = scale_color_viridis
+scale_colour_dusk = scale_color_dusk
 scale_colour_steps = scale_color_steps
 scale_colour_steps2 = scale_color_steps2
 scale_colour_stepsn = scale_color_stepsn

@@ -12,11 +12,11 @@ use std::sync::Arc;
 
 use super::{
     ALPHA, Binning, BrewerMapper, COLORMAP_NAMES, ColormapMapper, ContinuousDomain, DiscreteDomain,
-    GRADIENT_HIGH, GRADIENT_LOW, GRADIENT2_HIGH, GRADIENT2_LOW, GRADIENT2_MID, Gradient2Mapper,
-    GradientMapper, GreyMapper, HOLLOW_SHAPES, HueMapper, IdentityMapper, LINEWIDTH, Level,
-    ManualColorMapper, ManualNumberMapper, NA_COLOR, NA_SHAPE, Oob, Overflow, PaletteChoice,
-    PaletteType, ProportionalMapper, SIZE, SIZE_AREA_MAX, STROKE, ShapeMapper, StyleMapper,
-    colormap, default_mapper, scheme_by_name, scheme_names,
+    DuskMapper, DuskPalette, GRADIENT_HIGH, GRADIENT_LOW, GRADIENT2_HIGH, GRADIENT2_LOW,
+    GRADIENT2_MID, Gradient2Mapper, GradientMapper, GreyMapper, HOLLOW_SHAPES, HueMapper,
+    IdentityMapper, LINEWIDTH, Level, ManualColorMapper, ManualNumberMapper, NA_COLOR, NA_SHAPE,
+    Oob, Overflow, PaletteChoice, PaletteType, ProportionalMapper, SIZE, SIZE_AREA_MAX, STROKE,
+    ShapeMapper, StyleMapper, colormap, default_mapper, scheme_by_name, scheme_names,
 };
 use super::{GgsciMapper, ScaleKey, ggsci_family};
 use crate::scale::Transform;
@@ -716,6 +716,7 @@ impl StyleScaleSpec {
                 na,
                 opacity: 1.0,
             }),
+            "color_dusk" => Arc::new(self.dusk(na)?),
             kind if let Some(family) = ggsci_family(kind) => Arc::new(self.ggsci(family, na)?),
             "color_grey" => {
                 let lightness = |key: &str, default: f64| -> Result<f64> {
@@ -830,6 +831,73 @@ impl StyleScaleSpec {
                 .number("direction")?
                 .is_some_and(|direction| direction < 0.0),
             overflow,
+            na,
+        })
+    }
+
+    /// dusk options: `palette` and, for `diverging`, `midpoint` (data units).
+    fn dusk(&self, na: Color) -> Result<DuskMapper> {
+        let accepted = DuskPalette::NAMES
+            .map(|name| format!("'{name}'"))
+            .join(", ");
+        let palette = match self.options.get("palette") {
+            None => DuskPalette::Distinct,
+            Some((Value::String(name), path)) => DuskPalette::parse(name).ok_or_else(|| {
+                Error::spec(
+                    path,
+                    format!(
+                        "dusk palette '{name}' was not found; use {accepted}{}",
+                        crate::suggest::did_you_mean(name, DuskPalette::NAMES)
+                    ),
+                )
+            })?,
+            Some((other, path)) => {
+                return Err(Error::spec(
+                    path,
+                    format!("expected a palette name ({accepted}), got {other}"),
+                ));
+            }
+        };
+        let midpoint_path = self.options.get("midpoint").map(|(_, path)| path.as_str());
+        let given = self.number("midpoint")?;
+        if let Some(midpoint_path) = midpoint_path.filter(|_| given.is_some())
+            && palette != DuskPalette::Diverging
+        {
+            return Err(Error::spec(
+                midpoint_path,
+                "'midpoint' applies to the \"diverging\" dusk palette only; drop it or use \
+                 palette \"diverging\"",
+            ));
+        }
+        let mut midpoint = given.unwrap_or(0.0);
+        let mut midpoint_error = None;
+        if let Some((name, trans_path)) = &self.trans
+            && palette == DuskPalette::Diverging
+        {
+            match Transform::parse(name, trans_path)?.apply(midpoint) {
+                Some(transformed) => midpoint = transformed,
+                None => {
+                    let inside = match name.as_str() {
+                        "logit" | "probit" => "0.5",
+                        "sqrt" => "0",
+                        _ => "1",
+                    };
+                    let default = if given.is_none() {
+                        " (the default)"
+                    } else {
+                        ""
+                    };
+                    midpoint_error = Some(format!(
+                        "the dusk midpoint {midpoint}{default} is outside the '{name}' \
+                         transform; pass a midpoint inside it, e.g. midpoint={inside}"
+                    ));
+                }
+            }
+        }
+        Ok(DuskMapper {
+            palette,
+            midpoint,
+            midpoint_error,
             na,
         })
     }

@@ -2,6 +2,12 @@
 
 All notable changes to ggrust. Each version is also a [GitHub Release](https://github.com/datavil/ggrust/releases).
 
+## [Unreleased]
+
+### Added
+
+- `scale_color_dusk()` and `scale_fill_dusk()` (and `scale_colour_dusk`), ggrust's own palettes built on an orange and a blue: `"distinct"` (default, 30 categorical colors), `"rich"` (8 hand-picked), `"blue"` and `"orange"` (sequential) and `"diverging"` (around `midpoint`, default 0). More categories than a palette has is an error. ggrust-only.
+
 ## [1.2.0] - 2026-11-30
 
 ### Added

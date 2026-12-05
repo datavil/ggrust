@@ -15,6 +15,7 @@ mod color;
 pub mod color_space;
 mod colormap;
 mod colormap_data;
+mod dusk;
 mod ggsci;
 mod ggsci_data;
 mod gradient;
@@ -34,6 +35,7 @@ pub use brewer::{
 };
 pub use color::{DefaultColorMapper, GRADIENT_HIGH, GRADIENT_LOW, NA_COLOR, discrete_palette};
 pub use colormap::{COLORMAP_NAMES, ColormapMapper, colormap};
+pub use dusk::{DuskMapper, DuskPalette};
 pub use ggsci::{FAMILIES as GGSCI_FAMILIES, GgsciMapper, family_by_kind as ggsci_family};
 pub use gradient::{
     GRADIENT2_HIGH, GRADIENT2_LOW, GRADIENT2_MID, Gradient2Mapper, GradientMapper, GreyMapper,
@@ -86,6 +88,12 @@ pub trait StyleMapper: Send + Sync {
     /// Whether only continuous data can be mapped (`scale_*_gradient2()`).
     fn continuous_only(&self) -> bool {
         false
+    }
+
+    /// Why continuous data cannot be mapped with the given options, if so.
+    /// Asked once the data turns out to be continuous.
+    fn continuous_error(&self) -> Option<&str> {
+        None
     }
 
     /// How many colors a fixed palette has (ggsci); more categories warn
@@ -585,6 +593,9 @@ impl StyleScale {
                 "'{}' scales map continuous data only, but discrete data is mapped",
                 self.mapper.name()
             ));
+        }
+        if let (false, Some(message)) = (self.is_discrete(), self.mapper.continuous_error()) {
+            return Err(message.to_owned());
         }
         let limits = match (&self.trained, &self.continuous) {
             (Trained::Continuous(_), Ok(domain)) => domain.limits,

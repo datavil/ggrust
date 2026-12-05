@@ -2,10 +2,10 @@
 
 ## Final logo
 
-`s2`: a full orange hexagon frame, a dark interior, hexbins in the upper part with the
-density peaking toward the upper right, and "ggrust" below in Space Grotesk Bold
-(weight 700, tracking -0.03em), the datavil.org wordmark family, converted to paths.
-It looks the same on light and dark pages. The favicon is a seven-bin cut without text.
+`u4`: nine whole hexbins in solid warm greys with an orange cluster leaning right,
+"ggrust" below in Space Grotesk Bold (weight 700, tracking -0.03em, converted to paths),
+on a soft charcoal hexagon with a black frame and a thin orange inner line. The line
+keeps the outline visible on dark pages. The favicon is a seven-bin cut without text.
 Assets and generator are in `final/` (`cd final && python3 build.py`).
 Space Grotesk is licensed under the SIL Open Font License 1.1.
 
@@ -21,11 +21,14 @@ Space Grotesk is licensed under the SIL Open Font License 1.1.
 | `text.png` | name inside the hexagon, l1 to l4 | l1 bottom |
 | `light.png`, `textbg.png` | light interiors and text backgrounds | stayed dark |
 | `fonts.png` | custom, JetBrains, DejaVu, Computer Modern | none reflects the project |
-| `grotesk.png` | the datavil banner font, s1 to s6 | s2 bold chosen |
+| `grotesk.png` | the datavil banner font, s1 to s6 | s2 bold chosen, shipped first |
+| `calm.png` | no blue, soft grey, t1 to t6 (s2 had come to look busy) | t5 soft charcoal |
+| `border.png` | black borders, u1 to u4 | u4 orange line chosen |
 
 ## Palette
 
-orange `#f26b43`, blue `#3e95fe`, paper `#f7f5f0`, dark `#161513`. The previous rust
+orange `#f26b43` (steps `#c4583a`, `#85432f`), charcoal `#34322f`, black `#161513`,
+warm greys `#8f8b85` to `#55524d`, paper `#f7f5f0`. The blue of `s2`, the older rust
 `#b7410e` identity and the ring-of-dots favicon are retired.
 
 The concept scripts in `concepts/` are kept as a record of the exploration; some need a

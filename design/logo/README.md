@@ -27,9 +27,16 @@ Space Grotesk is licensed under the SIL Open Font License 1.1.
 
 ## Palette
 
-orange `#f26b43` (steps `#c4583a`, `#85432f`), charcoal `#34322f`, black `#161513`,
+orange `#ff772f` (steps `#ca5404`, `#89411c`), charcoal `#34322f`, black `#161513`,
 warm greys `#8f8b85` to `#55524d`, paper `#f7f5f0`. The blue of `s2`, the older rust
 `#b7410e` identity and the ring-of-dots favicon are retired.
+
+Palette update (December 2026): the orange moved with the org palette (the "p4 vivid cobalt" pair); its steps keep their lightness at the new hue. The
+old pair (`#e4572e` / `#2485f1` light, `#f26b43` / `#3e95fe` dark) had identical luminance
+and hues 142 degrees apart in OKLCH, so neither color led. p4 keeps orange near hue 45 at
+full chroma and makes blue clearly darker (OKLCH lightness 0.67 vs 0.50 on light pages).
+The colors were swapped by hex code and the PNGs recolored pixel by pixel; the study is in
+datavil.github.io `design/palette/`.
 
 The concept scripts in `concepts/` are kept as a record of the exploration; some need a
 font path as an argument or point at fonts on the original machine.

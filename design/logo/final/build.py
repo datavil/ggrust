@@ -2,7 +2,7 @@ import math
 from pathlib import Path
 # the logo carries its own interior, so one file serves light and dark pages
 DARK, INSIDE = "#161513", "#34322f"
-ORANGE, MID, LOW = "#f26b43", "#c4583a", "#85432f"
+ORANGE, MID, LOW = "#ff772f", "#ca5404", "#89411c"
 
 def points(x, y, radius):
     return " ".join(f"{x+radius*math.cos(math.radians(a)):.2f},{y+radius*math.sin(math.radians(a)):.2f}" for a in range(-90, 270, 60))

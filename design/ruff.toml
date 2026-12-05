@@ -1,0 +1,2 @@
+# design/ holds the logo exploration record, not package code: nothing to lint here.
+exclude = ["**/*.py"]

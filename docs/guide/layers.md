@@ -122,6 +122,12 @@ A new mapping changes only the aesthetics it names. A constant wins over a mappi
 the same aesthetic, so `with_layer(0, color="black")` also removes the color legend.
 Passing `None` removes an option, and the geom default applies again.
 
+On a plot with `gghighlight()`, each highlighted layer has a grey copy just before it,
+and the copy keeps only the columns it draws. Picking by geom name changes both, which
+is what you want for sizes and colors. To map a new column, pick the highlighted layer
+by index (`with_layer(1, mapping=aes(shape="year"))`): a mapping on the grey copy fails
+with "column not found".
+
 ## Looking inside a plot
 
 A plot can report what it computed, without drawing:

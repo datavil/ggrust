@@ -570,6 +570,10 @@ class PlotSpec(FeatureSpec):
             The layer's index in ``layers`` (negative counts from the end), or a geom
             name such as ``"point"``. ``geom_boxplot()`` adds two layers, the boxes
             and its outliers as a ``"point"`` layer, so ``"point"`` picks those too.
+            ``gghighlight()`` puts a grey copy of each layer before it, with only the
+            columns it draws: picking by name changes both, and a ``mapping`` to
+            another column fails at render time on the grey copy. Pick the
+            highlighted layer by index to map a new column.
         mapping : FeatureSpec, optional
             An ``aes()`` merged into the layer's own mapping; its aesthetics replace
             the layer's, the others are kept.

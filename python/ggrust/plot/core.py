@@ -156,6 +156,80 @@ def _layer_position(index: object, count: int) -> int:
     return index % count
 
 
+def _changed_layer(
+    layer: FeatureSpec, mapping: FeatureSpec | None, params: dict[str, object]
+) -> FeatureSpec:
+    """Return a copy of ``layer`` with ``params`` set and ``mapping`` merged in."""
+    from ggrust.plot.new_scale import canonical_aesthetic
+    from ggrust.plot.util import as_annotated_data
+
+    props = dict(layer.props())
+    tooltips = params.get("tooltips")
+    if isinstance(tooltips, list | tuple):
+        from ggrust.plot.tooltip import layer_tooltips
+
+        params = {**params, "tooltips": layer_tooltips(cast("Sequence[str]", tooltips))}
+    props.update(params)
+    if mapping is not None:
+        # aes() fills x and y with None: only the aesthetics given change.
+        given = {
+            key: value
+            for key, value in mapping.props().items()
+            if key != "name" and value is not None
+        }
+        _, plain, data_meta = as_annotated_data(props.get("data"), aes(**given))
+        changed = _mapping_dict(plain)
+        # An alias replaces its aesthetic: colour="c" replaces color="n".
+        replaced = {canonical_aesthetic(name) for name in changed}
+        kept = {
+            name: value
+            for name, value in _mapping_dict(props.get("mapping")).items()
+            if canonical_aesthetic(name) not in replaced
+        }
+        props["mapping"] = aes(**{**kept, **changed})
+        props["data_meta"] = _merged_data_meta(
+            props.get("data_meta"), data_meta["data_meta"], replaced
+        )
+    if isinstance(layer, LayerSpec):
+        return LayerSpec(**props)
+    copied = FeatureSpec(layer.kind, name=None)
+    copied.props().update(props)
+    return copied
+
+
+def _merged_data_meta(
+    old: dict[str, Any] | None, new: dict[str, Any], aesthetics: set[str]
+) -> dict[str, Any]:
+    """Merge a layer's ``data_meta`` with the one of its newly mapped ``aesthetics``.
+
+    ``aesthetics`` holds canonical names (``color``, not ``colour``).
+
+    Column annotations are joined (the new one wins per column); ``as_discrete``
+    annotations of the changed aesthetics are replaced by the new ones.
+    """
+    from ggrust.plot.new_scale import canonical_aesthetic
+
+    old = old or {}
+    columns = {item["column"]: item for item in old.get("series_annotations", [])}
+    columns.update({item["column"]: item for item in new.get("series_annotations", [])})
+    kept = [
+        item
+        for item in old.get("mapping_annotations", [])
+        if canonical_aesthetic(str(item.get("aes"))) not in aesthetics
+    ]
+    annotations = kept + list(new.get("mapping_annotations", []))
+    merged = {
+        key: value
+        for key, value in old.items()
+        if key not in ("series_annotations", "mapping_annotations")
+    }
+    if columns:
+        merged["series_annotations"] = list(columns.values())
+    if annotations:
+        merged["mapping_annotations"] = annotations
+    return merged
+
+
 def _filter_none(original: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in original.items() if value is not None}
 
@@ -244,7 +318,8 @@ class PlotSpec(FeatureSpec):
     properties ``data`` (the same object), ``mapping``, ``layers`` (``LayerSpec``
     objects with ``geom``, ``stat``, ``data``, ``mapping`` and ``params``),
     ``scales``, ``theme``, ``labels``, ``size``, ``facet``, ``coord`` and ``guides``;
-    they return plain dicts and tuples. ``with_data(frame)`` swaps the data.
+    they return plain dicts and tuples. ``with_data(frame)`` swaps the data and
+    ``with_layer(0, size=8)`` changes a layer, both in a copy.
     ``layer_data(i)`` and ``build()`` run the engine and return what it computed
     (as ggplot2's ``layer_data`` and ``ggplot_build``).
 
@@ -478,6 +553,115 @@ class PlotSpec(FeatureSpec):
         plot.props()["mapping"] = mapping
         plot.props().update(data_meta)
         return plot
+
+    def with_layer(
+        self, layer: int | str, /, *, mapping: FeatureSpec | None = None, **params: object
+    ) -> PlotSpec:
+        """Return a copy of the plot with one or more layers changed.
+
+        Pick the layer by its position in ``layers`` or by geom name (every layer with
+        that geom). Options replace the layer's (``size=8``); a new ``mapping`` is
+        merged into the layer's own, so ``aes(color="cyl")`` changes only ``color``.
+        This plot and its layers are not changed.
+
+        Parameters
+        ----------
+        layer : int or str
+            The layer's index in ``layers`` (negative counts from the end), or a geom
+            name such as ``"point"``. ``geom_boxplot()`` adds two layers, the boxes
+            and its outliers as a ``"point"`` layer, so ``"point"`` picks those too.
+        mapping : FeatureSpec, optional
+            An ``aes()`` merged into the layer's own mapping; its aesthetics replace
+            the layer's, the others are kept.
+        **params
+            Layer options, as ``geom_*()`` takes them: constants (``size=8``,
+            ``color="black"``), geom and stat options, ``position``, ``tooltips``, ...
+            A constant wins over a mapping of the same aesthetic, as in ``geom_*()``:
+            the mapping's legend goes. None removes the option, so the geom default
+            applies again.
+
+        Returns
+        -------
+        PlotSpec
+            The new plot.
+
+        Raises
+        ------
+        PlotIndexError
+            If the index is out of range, or no layer has the geom.
+        SpecError
+            If ``mapping`` is not an ``aes()``, or ``params`` names ``geom``,
+            ``stat``, ``data``, ``data_meta`` or ``name`` (build a new layer for those).
+        TypeError
+            If ``layer`` is neither an int nor a str.
+
+        Examples
+        --------
+        >>> from ggrust import *
+        >>> data = {"weight": [2.6, 2.9, 3.2, 3.4], "mpg": [31, 28, 24, 22],
+        ...         "origin": ["EU", "US", "EU", "US"]}
+        >>> plot = ggplot(data, aes("weight", "mpg")) + geom_point(size=2) + geom_line()
+        >>> bigger = plot.with_layer(0, size=8)
+        >>> bigger.layers[0].params["size"], plot.layers[0].params["size"]
+        (8, 2)
+        >>> colored = plot.with_layer("point", mapping=aes(color="origin"), alpha=0.5)
+        >>> colored.layers[0].mapping, colored.layers[0].params["alpha"]
+        ({'color': 'origin'}, 0.5)
+        """
+        from ggrust.errors import SpecError
+
+        if mapping is not None and not (
+            isinstance(mapping, FeatureSpec) and mapping.kind == "mapping"
+        ):
+            message = (
+                f"with_layer(): 'mapping' must be an aes() mapping, got "
+                f"{type(mapping).__name__}; pass e.g. mapping=aes(color='group')"
+            )
+            raise SpecError(message, path="mapping", reason=message)
+        fixed = sorted(
+            key for key in params if key in ("geom", "stat", "data", "data_meta", "name")
+        )
+        if fixed:
+            message = (
+                f"with_layer(): cannot change {', '.join(repr(key) for key in fixed)} of a "
+                "layer; build a new layer with geom_*(...) instead (with_data() swaps "
+                "the plot's data)"
+            )
+            raise SpecError(message, path=fixed[0], reason=message)
+        plot = PlotSpec.duplicate(self)
+        # duplicate() shares the layer list; give the copy its own.
+        plot.__layers = list(self.__layers)
+        for position in self.__layer_positions(layer):
+            plot.__layers[position] = _changed_layer(self.__layers[position], mapping, params)
+        return plot
+
+    def __layer_positions(self, layer: object) -> list[int]:
+        """Return the positions ``with_layer(layer)`` picks, or raise."""
+        from ggrust.errors import PlotIndexError, did_you_mean
+
+        if isinstance(layer, bool) or not isinstance(layer, int | str):
+            message = (
+                f"with_layer(): layer must be an int index or a geom name, got "
+                f"{type(layer).__name__} {layer!r}; e.g. with_layer(0, ...) or "
+                "with_layer('point', ...)"
+            )
+            raise TypeError(message)
+        if isinstance(layer, int):
+            return [_layer_position(layer, len(self.__layers))]
+        geoms = [
+            item.props().get("geom") if isinstance(item, FeatureSpec) else None
+            for item in self.__layers
+        ]
+        positions = [position for position, geom in enumerate(geoms) if geom == layer]
+        if positions:
+            return positions
+        names = list(dict.fromkeys(geom for geom in geoms if isinstance(geom, str)))
+        available = ", ".join(repr(name) for name in names) if names else "none"
+        message = (
+            f"with_layer(): no layer has geom {layer!r} (geoms in this plot: {available})"
+            f"{did_you_mean(layer, names)}"
+        )
+        raise PlotIndexError(message, index=layer, length=len(self.__layers))
 
     @property
     def columns(self) -> tuple[str, ...]:

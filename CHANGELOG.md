@@ -2,6 +2,12 @@
 
 All notable changes to ggrust. Each version is also a [GitHub Release](https://github.com/datavil/ggrust/releases).
 
+## [Unreleased]
+
+### Added
+
+- `PlotSpec.with_layer(layer, *, mapping=None, **params)` returns a copy of the plot with a layer changed, picked by index (`with_layer(0, size=8)`) or by geom name (`with_layer("point", alpha=0.4)`, every matching layer). Options replace the layer's (None removes one); `mapping=aes(...)` merges into the layer's mapping. The original plot and plots built from it are not changed. ggrust-only.
+
 ## [1.3.0] - 2026-12-05
 
 ### Added

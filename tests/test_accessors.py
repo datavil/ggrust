@@ -12,6 +12,7 @@ import polars as pl
 import pytest
 from ggrust import (
     aes,
+    as_discrete,
     coord_cartesian,
     coord_flip,
     facet_wrap,
@@ -208,6 +209,103 @@ def test_accessors_copy_nested_lists() -> None:
     grid = gggrid([ggplot(), ggplot()], widths=[1, 2])
     grid.layout["widths"].append(9)
     assert grid.layout["widths"] == [1, 2]
+
+
+def test_with_layer_changes_a_copy() -> None:
+    plot = full_plot()
+    before = plot.as_dict()
+    bigger = plot.with_layer(0, size=8)
+    assert bigger.layers[0].params["size"] == 8
+    assert bigger.layers[0].params["alpha"] == 0.5
+    assert bigger.layers[0].mapping == {"color": "origin"}
+    assert bigger.layers[1] is plot.layers[1]
+    assert plot.as_dict() == before
+    # A plot built from the original keeps the original layer too.
+    derived = plot + ggtitle("Other")
+    plot.with_layer(0, size=1)
+    assert derived.layers[0].params["size"] == 3
+
+
+def test_with_layer_negative_index_and_none_removes() -> None:
+    plot = full_plot()
+    assert plot.with_layer(-1, size=2).layers[1].params["size"] == 2
+    assert "size" not in plot.with_layer(0, size=None).layers[0].params
+    assert "size" not in plot.with_layer(0, size=None).as_dict()["layers"][0]
+
+
+def test_with_layer_by_geom_picks_every_match() -> None:
+    plot = ggplot(CARS, aes("origin", "mpg")) + geom_boxplot() + geom_point()
+    changed = plot.with_layer("point", color="red")
+    assert [layer.geom for layer in changed.layers] == ["boxplot", "point", "point"]
+    assert [layer.params.get("color") for layer in changed.layers] == [None, "red", "red"]
+
+
+def test_with_layer_merges_the_mapping() -> None:
+    plot = ggplot(CARS, aes("weight", "mpg")) + geom_point(aes(color="origin"), size=2)
+    changed = plot.with_layer(0, mapping=aes(shape="origin", color="mpg"))
+    assert changed.layers[0].mapping == {"color": "mpg", "shape": "origin"}
+    assert plot.layers[0].mapping == {"color": "origin"}
+    direct = ggplot(CARS, aes("weight", "mpg")) + geom_point(
+        aes(color="mpg", shape="origin"), size=2
+    )
+    assert changed.as_dict() == direct.as_dict()
+
+
+def test_with_layer_mapping_annotations() -> None:
+    plot = ggplot(CARS, aes("weight", "mpg")) + geom_point(aes(color=as_discrete("mpg")))
+    kept = plot.with_layer(0, mapping=aes(shape="origin"))
+    annotation = kept.layers[0].props()["data_meta"]["mapping_annotations"]
+    assert [item["aes"] for item in annotation] == ["color"]
+    replaced = plot.with_layer(0, mapping=aes(color="weight"))
+    assert "mapping_annotations" not in replaced.layers[0].props()["data_meta"]
+    added = (ggplot(CARS, aes("weight", "mpg")) + geom_point()).with_layer(
+        0, mapping=aes(color=as_discrete("mpg", order=-1))
+    )
+    direct = ggplot(CARS, aes("weight", "mpg")) + geom_point(
+        aes(color=as_discrete("mpg", order=-1))
+    )
+    assert added.as_dict() == direct.as_dict()
+
+
+def test_with_layer_alias_replaces_aesthetic() -> None:
+    plot = ggplot(CARS, aes("weight", "mpg")) + geom_point(aes(color=as_discrete("mpg")))
+    changed = plot.with_layer(0, mapping=aes(colour="origin"))
+    assert changed.layers[0].mapping == {"colour": "origin"}
+    assert "mapping_annotations" not in changed.layers[0].props()["data_meta"]
+    changed.to_svg()
+
+
+def test_with_layer_constant_beats_mapping() -> None:
+    plot = ggplot(CARS, aes("weight", "mpg")) + geom_point(aes(size="mpg"))
+    sizes = plot.with_layer(0, size=8).layer_data(0)
+    assert "size" not in sizes.columns or sizes["size"].unique().to_list() == [8]
+    assert not plot.guide_data("size").is_empty()
+    with pytest.raises(GuideNotFoundError):
+        plot.with_layer(0, size=8).guide_data("size")
+
+
+def test_with_layer_tooltip_list() -> None:
+    plot = ggplot(CARS, aes("weight", "mpg")) + geom_point()
+    direct = ggplot(CARS, aes("weight", "mpg")) + geom_point(tooltips=["@mpg"])
+    assert plot.with_layer(0, tooltips=["@mpg"]).as_dict() == direct.as_dict()
+
+
+def test_with_layer_errors() -> None:
+    plot = full_plot()
+    with pytest.raises(PlotIndexError, match=r"no layer has geom 'piont'.*did you mean 'point'"):
+        plot.with_layer("piont", size=2)
+    with pytest.raises(PlotIndexError, match=r"layer index 2 is out of range"):
+        plot.with_layer(2, size=2)
+    with pytest.raises(TypeError, match=r"int index or a geom name, got float"):
+        plot.with_layer(0.0, size=2)  # ty: ignore[invalid-argument-type]
+    with pytest.raises(TypeError, match=r"got bool"):
+        plot.with_layer(True, size=2)
+    with pytest.raises(SpecError, match=r"cannot change 'data', 'geom'"):
+        plot.with_layer(0, geom="line", data=CARS)
+    with pytest.raises(SpecError, match=r"cannot change 'name'"):
+        plot.with_layer(0, name="x")
+    with pytest.raises(SpecError, match=r"'mapping' must be an aes\(\) mapping, got dict"):
+        plot.with_layer(0, mapping={"color": "origin"})  # ty: ignore[invalid-argument-type]
 
 
 def test_with_data_refreshes_data_meta() -> None:

@@ -102,6 +102,26 @@ themes are added with `+`.
 
 --8<-- "figures/joint_plot.html"
 
+## Changing a layer
+
+`with_layer()` returns a copy of a plot with one layer changed; the plot itself stays as
+it was. Pick the layer by its position or by geom name (every layer with that geom):
+
+```python
+from ggrust import *
+from ggrust.data import mpg
+
+plot = ggplot(mpg, aes("displ", "hwy")) + geom_point(size=2) + geom_smooth()
+
+plot.with_layer(0, size=5)  # bigger points
+plot.with_layer("point", alpha=0.4, mapping=aes(color="drv"))  # mapping merged in
+plot.with_layer(-1, color="black")  # the last layer
+```
+
+A new mapping changes only the aesthetics it names. A constant wins over a mapping of
+the same aesthetic, so `with_layer(0, color="black")` also removes the color legend.
+Passing `None` removes an option, and the geom default applies again.
+
 ## Looking inside a plot
 
 A plot can report what it computed, without drawing:

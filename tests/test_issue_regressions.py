@@ -39,6 +39,16 @@ def test_few_anchored_bins_keep_every_value(bins: int, boundary: float) -> None:
     assert summary.layer_data(0)["y"].sum() == len(HUNDREDTHS)
 
 
+@pytest.mark.parametrize("anchor", [{"boundary": 0}, {"center": 0}])
+def test_anchored_bins_over_a_single_value_are_drawn(anchor: dict[str, float]) -> None:
+    """The same plot as without an anchor; the bins were NaN."""
+    plot = gg.ggplot({"x": [5.0] * 3, "y": [1.0, 2.0, 3.0]}, gg.aes("x"))
+    assert (plot + gg.geom_histogram(**anchor)).to_svg() == (plot + gg.geom_histogram()).to_svg()
+    summary = plot + gg.stat_summary_bin(gg.aes(y="y"), fun="mean", geom="point", **anchor)
+    frame = summary.layer_data(0).drop_nans("y").drop_nulls("y")
+    assert frame.select("x", "y").rows() == [(5.0, 2.0)]
+
+
 def test_boxplot_of_huge_values_is_finite() -> None:
     """Issue 5."""
     data = {"x": ["a", "a"], "y": [-1e308, 1e308]}

@@ -243,8 +243,9 @@ pub(super) fn binning_parameters(
     start -= room;
     span += room * 2.0;
     let (count, width) = options.count_and_width(span);
-    if count == 1 {
-        // One bin holds all the data wherever the anchor is, as ggplot2.
+    if count == 1 || width == 0.0 {
+        // One bin holds all the data wherever the anchor is, as ggplot2. Bins over
+        // a single x value have no width to shift by (lets-plot: NaN, nothing drawn).
         return (count, width, start);
     }
     let (position, center) = match options.anchor {
@@ -576,6 +577,23 @@ mod tests {
         let data = compute(&[0.5, 2.0], r#"{"breaks": [0, 1, 3]}"#);
         // ggplot2: count / (n x width).
         assert_eq!(values(&data, Computed::Density), [0.5, 0.25]);
+    }
+
+    #[test]
+    fn anchored_bins_over_a_single_value_stay_on_it() {
+        for options in [
+            r#"{"boundary": 0}"#,
+            r#"{"center": 0}"#,
+            r#"{"bins": 4, "center": 5}"#,
+        ] {
+            let data = compute(&[5.0, 5.0, 5.0], options);
+            assert!(
+                values(&data, Aesthetic::X).iter().all(|x| *x == 5.0),
+                "{options}"
+            );
+            let count = values(&data, Computed::Count);
+            assert_eq!(count.iter().sum::<f64>(), 3.0, "{options}");
+        }
     }
 
     #[test]

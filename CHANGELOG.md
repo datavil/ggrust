@@ -8,6 +8,13 @@ All notable changes to ggrust. Each version is also a [GitHub Release](https://g
 
 - `PlotSpec.with_layer(layer, *, mapping=None, **params)` returns a copy of the plot with a layer changed, picked by index (`with_layer(0, size=8)`) or by geom name (`with_layer("point", alpha=0.4)`, every matching layer). Options replace the layer's (None removes one); `mapping=aes(...)` merges into the layer's mapping. The original plot and plots built from it are not changed. ggrust-only.
 
+### Fixed
+
+- Number formats round values smaller than the last shown digit instead of cutting them to zero: `.0f` of 0.7 is `1` (was `0`), `.2f` of 0.009 is `0.01`, `.0%` of 0.007 is `1%`, and `d` likewise ([#2](https://github.com/datavil/ggrust/issues/2)). lets-plot shows zero; see `deviations.md`.
+- Histogram `..density..` between uneven `breaks` divides by each bin's width, as in ggplot2, so wide bins are no longer too tall and narrow ones too short ([#3](https://github.com/datavil/ggrust/issues/3)). Equal bins are unchanged.
+- `bins=` 1, 2 or 3 with `boundary` or `center` no longer drops values at the ends of the data in `stat_bin`, `stat_summary_bin` and histogram dot plots ([#4](https://github.com/datavil/ggrust/issues/4)). A single bin ignores the anchor, as in ggplot2.
+- Box plot quartiles and whiskers of huge values of opposite sign (near `1e308`) stay finite ([#5](https://github.com/datavil/ggrust/issues/5)).
+
 ## [1.3.0] - 2026-12-05
 
 ### Added

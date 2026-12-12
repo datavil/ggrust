@@ -655,8 +655,19 @@ impl Decimal {
         (self.significand.to_string(), fraction)
     }
 
+    /// Rounded to `precision` digits after the decimal point (half up).
     fn to_decimal_precision(&self, precision: i32) -> Decimal {
-        self.to_precision((precision + self.exponent).max(0) as usize)
+        let digits = precision.saturating_add(self.exponent);
+        if digits >= 0 {
+            return self.to_precision(digits as usize);
+        }
+        // Below one unit of the last shown digit: one unit from half of it on, else
+        // zero (d3; lets-plot always shows zero, ggrust #2).
+        if digits == -1 && self.significand >= 5 {
+            Decimal::new(1, "0", -precision, self.negative)
+        } else {
+            Decimal::new(0, "0", 0, self.negative)
+        }
     }
 
     /// Rounded to `precision` fraction digits (half up on the decimal digits).
@@ -749,6 +760,31 @@ mod tests {
             vectors.len(),
             failures.join("\n")
         );
+    }
+
+    #[test]
+    fn values_below_the_last_digit_round_half_up() {
+        for (pattern, value, expected) in [
+            (".0f", 0.7, "1"),
+            (".0f", 0.5, "1"),
+            (".0f", 0.49, "0"),
+            (".0f", 0.05, "0"),
+            (".0f", -0.7, "-1"),
+            (".0f", -0.4, "0"),
+            (".1f", 0.06, "0.1"),
+            (".1f", 0.04, "0.0"),
+            (".2f", 0.009, "0.01"),
+            (".2f", 0.0009, "0.00"),
+            (".2~f", 0.0009, "0"),
+            (".0%", 0.007, "1%"),
+            (".0%", 0.004, "0%"),
+            ("d", 0.7, "1"),
+            (".0f", 0.0, "0"),
+            (".0f", 2.5, "3"),
+        ] {
+            let actual = NumberFormat::parse(pattern).map(|format| format.apply(value));
+            assert_eq!(actual.as_deref(), Some(expected), "{pattern} {value}");
+        }
     }
 
     #[test]

@@ -223,9 +223,10 @@ impl Summary {
         let range = upper - lower;
         let (lower_fence, upper_fence) = (lower - range * coef, upper + range * coef);
         // Whiskers: the extremes within the fences (the fences themselves when
-        // they are not finite or nothing lies within).
+        // they are NaN or nothing lies within). Fences of huge values overflow to
+        // infinity and exclude nothing.
         let (mut lower_whisker, mut upper_whisker) = (lower_fence, upper_fence);
-        if lower_fence.is_finite() && upper_fence.is_finite() {
+        if !lower_fence.is_nan() && !upper_fence.is_nan() {
             let inside = sorted
                 .iter()
                 .filter(|value| (lower_fence..=upper_fence).contains(*value));
@@ -258,13 +259,29 @@ pub(super) fn quantile(sorted: &[f64], p: f64) -> f64 {
     let place = p * last as f64;
     let (below, above) = (place.floor() as usize, place.ceil() as usize);
     let fraction = place - below as f64;
-    sorted[below] + (sorted[above.min(last)] - sorted[below]) * fraction
+    let (low, high) = (sorted[below], sorted[above.min(last)]);
+    let step = high - low;
+    if step.is_finite() {
+        low + step * fraction
+    } else {
+        // Huge values of opposite sign: their difference overflows (ggrust #5).
+        low * (1.0 - fraction) + high * fraction
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::spec::Options;
+
+    #[test]
+    fn quantiles_of_huge_values_stay_finite() {
+        let sorted = [-1e308, 1e308];
+        assert_eq!(quantile(&sorted, 0.0), -1e308);
+        assert_eq!(quantile(&sorted, 0.25), -5e307);
+        assert_eq!(quantile(&sorted, 0.5), 0.0);
+        assert_eq!(quantile(&sorted, 1.0), 1e308);
+    }
 
     fn compute(stat: &dyn Stat, x: &[f64], y: &[f64], options: &str) -> LayerData {
         let mut data = LayerData::new(y.len());

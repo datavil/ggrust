@@ -62,7 +62,12 @@ def test_label_texts_match_lets_plot(geom, column, options):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         ours = texts_of(gg, geom, column, **options)
-    assert ours == texts_of(lp, geom, column, **options)
+    theirs = texts_of(lp, geom, column, **options)
+    if column == "number" and options == {"label_format": "{d} (n)"}:
+        # lets-plot cuts -0.5 to 0, ggrust rounds half up (issue 2, deviations.md).
+        assert theirs[3] == "0(n)"
+        theirs[3] = "-1(n)"
+    assert ours == theirs
 
 
 def test_formatted_label_strings():

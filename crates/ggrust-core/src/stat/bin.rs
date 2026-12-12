@@ -239,9 +239,14 @@ pub(super) fn binning_parameters(
     let mut span = high - start;
     let (_, initial_width) = options.count_and_width(span);
     // Widen by 0.7 bin on each side to leave room for the anchor shift.
-    start -= initial_width * 0.7;
-    span += initial_width * 1.4;
+    let room = initial_width * 0.7;
+    start -= room;
+    span += room * 2.0;
     let (count, width) = options.count_and_width(span);
+    if count == 1 {
+        // One bin holds all the data wherever the anchor is, as ggplot2.
+        return (count, width, start);
+    }
     let (position, center) = match options.anchor {
         Anchor::None => return (count, width, start),
         Anchor::Center(position) => (position, true),
@@ -260,7 +265,17 @@ pub(super) fn binning_parameters(
         }
     }
     // At most half a bin (Kotlin `%` is Rust `%`: the sign follows the dividend).
-    start += smallest % (width / 2.0);
+    // With two or three `bins` that can be more than the room left beside the data, and
+    // lets-plot drops the values outside: stay just inside it (ggrust #4).
+    // The margin covers rounding, also for data far from zero (timestamps).
+    let margin = room * 1e-9 + 4.0 * f64::EPSILON * low.abs().max(high.abs());
+    let room = (room - margin).max(0.0);
+    let shift = smallest % (width / 2.0);
+    start += if shift.abs() > room {
+        room.copysign(shift)
+    } else {
+        shift
+    };
     (count, width, start)
 }
 
@@ -435,16 +450,15 @@ fn bins_between_breaks(values: &[(f64, f64)], breaks: &[f64], closed: Closed) ->
             counts[index] += weight;
         }
     }
-    let normalizing: f64 = counts
-        .iter()
-        .zip(breaks.windows(2))
-        .map(|(count, edges)| count.abs() * (edges[1] - edges[0]))
-        .sum();
+    // Density is count / (n x width), as ggplot2: lets-plot leaves the width out,
+    // which draws wide bins too tall (ggrust #3).
+    let normalizing: f64 = counts.iter().map(|count| count.abs()).sum();
     let mut bins = Bins::default();
     for (count, edges) in counts.into_iter().zip(breaks.windows(2)) {
-        bins.x.push(edges[0] + (edges[1] - edges[0]) / 2.0);
+        let width = edges[1] - edges[0];
+        bins.x.push(edges[0] + width / 2.0);
         bins.count.push(count);
-        bins.density.push(count / normalizing);
+        bins.density.push(count / (normalizing * width));
         bins.sum_proportion.push(count / total);
     }
     bins
@@ -555,6 +569,48 @@ mod tests {
         assert_eq!(bracketing_index(&[0.0, 1.0, 3.0], 3.0), Some(1));
         assert_eq!(bracketing_index(&[0.0, 1.0, 3.0], 3.5), None);
         assert_eq!(bracketing_index(&[0.0], 0.0), None);
+    }
+
+    #[test]
+    fn density_between_uneven_breaks_divides_by_the_width() {
+        let data = compute(&[0.5, 2.0], r#"{"breaks": [0, 1, 3]}"#);
+        // ggplot2: count / (n x width).
+        assert_eq!(values(&data, Computed::Density), [0.5, 0.25]);
+    }
+
+    #[test]
+    fn few_anchored_bins_keep_every_value() {
+        let x: Vec<f64> = (0..=100).map(|index| index as f64 / 100.0).collect();
+        for bins in 1..=6 {
+            for anchor in ["boundary", "center"] {
+                for position in -150..=300 {
+                    let options = format!(
+                        r#"{{"bins": {bins}, "{anchor}": {}}}"#,
+                        position as f64 / 100.0
+                    );
+                    let count = values(&compute(&x, &options), Computed::Count);
+                    assert_eq!(count.len(), bins, "{options}");
+                    assert_eq!(count.iter().sum::<f64>(), 101.0, "{options}: {count:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn few_anchored_bins_keep_every_value_far_from_zero() {
+        for (offset, scale) in [(1.7e9, 1.0), (-1.7e12, 0.5), (1e6, 1e-6), (3.0, 1e-9)] {
+            let x: Vec<f64> = (0..=100)
+                .map(|index| offset + index as f64 * scale)
+                .collect();
+            for bins in 1..=4 {
+                for step in -100..=300 {
+                    let boundary = offset + step as f64 * scale / 2.0;
+                    let options = format!(r#"{{"bins": {bins}, "boundary": {boundary:?}}}"#);
+                    let count = values(&compute(&x, &options), Computed::Count);
+                    assert_eq!(count.iter().sum::<f64>(), 101.0, "{options}: {count:?}");
+                }
+            }
+        }
     }
 
     #[test]

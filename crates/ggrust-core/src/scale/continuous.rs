@@ -68,6 +68,9 @@ pub struct ContinuousPositionScale {
     beyond_limits: Option<(f64, f64)>,
     /// Sides of the panel the axis is drawn on (`position=`).
     pub sides: super::position::AxisSides,
+    /// Whether `position=` was given, so a side band can tell an explicit
+    /// default side from no position at all.
+    pub sides_explicit: bool,
     /// `guide_axis_mark()`: the labels are spread with links to their breaks.
     pub mark: Option<crate::layout::axis_mark::AxisMark>,
     /// `guide_axis_nested()`: brackets over ranges of the axis.
@@ -134,6 +137,7 @@ impl Default for ContinuousPositionScale {
             exponent_format: ExponentFormat::default(),
             beyond_limits: None,
             sides: Default::default(),
+            sides_explicit: false,
             mark: None,
             nested: None,
             cap: Default::default(),

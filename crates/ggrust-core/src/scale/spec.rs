@@ -204,6 +204,7 @@ impl AxisScaleSpec {
     ) -> Result<ContinuousPositionScale> {
         let mut scale = ContinuousPositionScale::default();
         scale.sides = self.sides();
+        scale.sides_explicit = self.sides.is_some();
         scale.mark = self.axis_mark()?;
         scale.nested = self.axis_nested(false)?;
         scale.cap = self.axis_cap()?;
@@ -343,6 +344,7 @@ impl AxisScaleSpec {
     fn build_discrete(&self, warnings: &mut Vec<String>) -> Result<DiscretePositionScale> {
         let mut scale = DiscretePositionScale::default();
         scale.sides = self.sides();
+        scale.sides_explicit = self.sides.is_some();
         scale.mark = self.axis_mark()?;
         scale.nested = self.axis_nested(true)?;
         scale.cap = self.axis_cap()?;

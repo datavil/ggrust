@@ -130,7 +130,9 @@ pub(super) fn band_axis_side(request: &BandRequest, cross_sides: AxisSides) -> O
         return None;
     }
     let own = request.cross.sides();
-    let sides = if own == AxisSides::default() {
+    // An explicit `position="bottom"` equals the default sides, so only an
+    // unset position follows the main axis.
+    let sides = if own == AxisSides::default() && !request.cross.sides_are_explicit() {
         cross_sides
     } else {
         own
@@ -894,6 +896,38 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn an_explicit_side_position_wins_over_the_main_axes_sides() {
+        let x_on_top = AxisSides {
+            primary: false,
+            secondary: true,
+        };
+        let mut cross = match discrete(&["m"]) {
+            PositionScale::Discrete(scale) => scale,
+            PositionScale::Continuous(_) => unreachable!(),
+        };
+        // `position="bottom"` names the default side, so only the flag tells it
+        // apart from a scale without `position=`.
+        cross.sides_explicit = true;
+        let explicit = PositionScale::Discrete(cross);
+        let band = |cross| BandRequest {
+            side: Side::Left,
+            size: BandSize::OfPanel(0.1),
+            spacing: 2.0,
+            cross,
+            decorated: true,
+        };
+        assert_eq!(
+            band_axis_side(&band(&explicit), x_on_top),
+            Some(Side::Bottom)
+        );
+        // Without `position=` the band's axis follows the main x axis.
+        assert_eq!(
+            band_axis_side(&band(&discrete(&["m"])), x_on_top),
+            Some(Side::Top)
+        );
     }
 
     #[test]

@@ -196,3 +196,21 @@ fn facet_lists_allow_nulls() {
     let facet = plot.facet.as_ref().unwrap();
     assert_eq!(facet.order, Some(OneOrMany::Many(vec![Some(1), None])));
 }
+
+#[test]
+fn an_explicit_side_scale_position_survives_the_spec() {
+    let plot = plot_of(
+        r#"{"kind": "plot",
+            "scales": [
+                {"aesthetic": "x", "position": "top"},
+                {"aesthetic": "x", "ggside": "y", "position": "bottom"}
+            ]}"#,
+    );
+    let mut warnings = Vec::new();
+    let scales = ggrust_core::scale::position_scales(&plot, &mut warnings).unwrap();
+    let band = scales.yside_x.build(true, &mut warnings).unwrap();
+    // `position="bottom"` names the default sides, so the flag is what keeps
+    // it from being mistaken for an unset position.
+    assert!(band.sides_are_explicit());
+    assert_eq!(band.sides(), ggrust_core::scale::AxisSides::default());
+}

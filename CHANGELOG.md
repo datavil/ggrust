@@ -16,6 +16,7 @@ All notable changes to ggrust. Each version is also a [GitHub Release](https://g
 - `bins=` 1, 2 or 3 with `boundary` or `center` no longer drops values at the ends of the data in `stat_bin`, `stat_summary_bin` and histogram dot plots ([#4](https://github.com/datavil/ggrust/issues/4)). A single bin ignores the anchor, as in ggplot2.
 - Histograms, `stat_summary_bin` and histogram dot plots of a single x value (also a facet with one) are drawn when `boundary` or `center` is set; the bins had no position (NaN) and the plot was empty.
 - Box plot quartiles and whiskers of huge values of opposite sign (near `1e308`) stay finite ([#5](https://github.com/datavil/ggrust/issues/5)).
+- A side panel scale with an explicit `position=` keeps its axis on that side even when it names the default one (bottom or left) and the main axis is on the opposite side; only a scale without `position=` follows the main axis ([#6](https://github.com/datavil/ggrust/issues/6)).
 
 ## [1.3.0] - 2026-12-05
 

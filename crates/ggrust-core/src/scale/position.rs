@@ -96,6 +96,14 @@ impl PositionScale {
         self.position_sides()
     }
 
+    /// Whether `position=` was given, even when it names the default side.
+    pub fn sides_are_explicit(&self) -> bool {
+        match self {
+            PositionScale::Continuous(scale) => scale.sides_explicit,
+            PositionScale::Discrete(scale) => scale.sides_explicit,
+        }
+    }
+
     /// The sides `position=` asked for, regardless of a secondary axis.
     fn position_sides(&self) -> AxisSides {
         match self {

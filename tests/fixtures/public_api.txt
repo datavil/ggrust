@@ -286,6 +286,7 @@ new_scale(new_aes)
 new_scale_color()
 new_scale_colour()
 new_scale_fill()
+palettes(n=)
 class plot.core.FeatureSpec(kind, name, **kwargs) []
 plot.core.FeatureSpec.as_dict()
 plot.core.FeatureSpec.props()

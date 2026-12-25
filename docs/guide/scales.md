@@ -58,6 +58,21 @@ The first 8 `"distinct"` colors stay apart with red-green color blindness too; w
 more, colors get harder to tell apart, so label groups on the plot as well. More
 categories than a palette has is an error: colors are never repeated.
 
+### Listing the palettes
+
+`palettes()` returns a polars DataFrame of every named palette: the scale that takes it,
+its name, its kind (`"qualitative"`, `"sequential"` or `"diverging"`), how many colors it
+has and the colors themselves. `palettes(5)` lists the colors each scale gives to 5
+categories.
+
+```python
+import polars as pl
+
+from ggrust import palettes
+
+palettes(5).filter(pl.col("kind") == "diverging")
+```
+
 ## Any aesthetic
 
 Every scale also has a generic form that names its aesthetic, as in lets-plot:

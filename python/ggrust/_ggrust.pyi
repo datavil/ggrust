@@ -14,6 +14,7 @@ __all__ = [
     "engine_version",
     "hclust",
     "kernel_density",
+    "palettes",
     "referenced_columns",
     "register_font",
     "register_font_bytes",
@@ -489,6 +490,12 @@ def compare_means(
 
 def format_r_numbers(values: list[float], digits: int) -> list[str]:
     """Each number as R's ``format(x, digits)`` prints it."""
+
+def palettes(count: int | None = None) -> list[tuple[str, str, str, int | None, list[str]]]:
+    """``(scale, palette, kind, size, colors)`` of every named color palette.
+
+    ``colors`` are the ``#rrggbb`` colors the scale gives to ``count`` categories.
+    """
 
 def kernel_density(
     values: object,

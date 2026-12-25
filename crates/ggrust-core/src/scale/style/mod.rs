@@ -24,6 +24,7 @@ mod identity;
 mod linetype;
 mod manual;
 mod numeric;
+mod palettes;
 mod shape;
 pub mod spec;
 
@@ -48,6 +49,7 @@ pub use manual::ManualNumberMapper;
 pub use numeric::{
     ALPHA, LINEWIDTH, LinearMapper, ProportionalMapper, SIZE, SIZE_AREA_MAX, STROKE,
 };
+pub use palettes::{NamedPalette, named_palettes};
 pub use shape::{ALL_SHAPES, HIDDEN_SHAPE, HOLLOW_SHAPES, NA_SHAPE, ShapeMapper};
 
 use super::breaks::{is_degenerate_range, linear_breaks};

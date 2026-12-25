@@ -427,6 +427,14 @@ Evaluate a 1D Gaussian kernel density at chosen points, as scipy's ``gaussian_kd
 |---|---|
 | [`kernel_density()`](api/kernel_density.md) | Evaluate the Gaussian kernel density of ``values`` at the points ``at``. |
 
+## Palette listing
+
+List the named palettes the color and fill scales accept, with their colors (not in lets-plot).
+
+| Name | Description |
+|---|---|
+| [`palettes()`](api/palettes.md) | List every named color palette the color and fill scales accept. |
+
 ## Side panels and marginal plots (ggside, ggmarginal)
 
 Layers in bands beside the panel that share one of its axes, such as heatmap annotation tracks and marginal densities (R package ggside; ``ggmarginal()`` as lets-plot).

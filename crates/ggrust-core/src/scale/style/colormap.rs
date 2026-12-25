@@ -13,25 +13,34 @@ use crate::style::{StyleValues, ValueKind};
 pub const COLORMAP_NAMES: &str = "\"magma\" (or \"A\"), \"inferno\" (or \"B\"), \"plasma\" (or \"C\"), \
      \"viridis\" (or \"D\"), \"cividis\" (or \"E\"), \"turbo\" or \"twilight\"";
 
+/// The colors of a color map, first to last.
+type ColorTable = &'static [[u8; 3]];
+
+/// Every color map: its name, its viridis letter if it has one, its table.
+pub const COLORMAPS: [(&str, Option<&str>, ColorTable); 7] = [
+    ("magma", Some("a"), &MAGMA),
+    ("inferno", Some("b"), &INFERNO),
+    ("plasma", Some("c"), &PLASMA),
+    ("viridis", Some("d"), &VIRIDIS),
+    ("cividis", Some("e"), &CIVIDIS),
+    ("turbo", None, &TURBO),
+    ("twilight", None, &TWILIGHT),
+];
+
 /// The table of a color map name (case and surrounding spaces ignored).
-pub fn colormap(name: &str) -> Option<&'static [[u8; 3]]> {
-    Some(match name.trim().to_lowercase().as_str() {
-        "magma" | "a" => &MAGMA,
-        "inferno" | "b" => &INFERNO,
-        "plasma" | "c" => &PLASMA,
-        "viridis" | "d" => &VIRIDIS,
-        "cividis" | "e" => &CIVIDIS,
-        "turbo" => &TURBO,
-        "twilight" => &TWILIGHT,
-        _ => return None,
-    })
+pub fn colormap(name: &str) -> Option<ColorTable> {
+    let name = name.trim().to_lowercase();
+    COLORMAPS
+        .into_iter()
+        .find(|(full, letter, _)| *full == name || *letter == Some(name.as_str()))
+        .map(|(_, _, table)| table)
 }
 
 /// A color map with its options.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColormapMapper {
     /// The color table.
-    pub table: &'static [[u8; 3]],
+    pub table: ColorTable,
     /// Opacity 0..1 (`alpha`).
     pub opacity: f64,
     /// Part of the map used, 0..1 (`begin`, `end`).

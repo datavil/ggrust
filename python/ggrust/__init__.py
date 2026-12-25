@@ -19,6 +19,7 @@ from ggrust.export import PngWithTooltips, ggsave, to_png_with_tooltips
 from ggrust.fonts import register_font, register_font_dir, registered_fonts
 from ggrust.kernel_density import kernel_density
 from ggrust.mapping import after_stat, as_discrete
+from ggrust.palettes import palettes
 from ggrust.plot import (
     ClusterTree,
     GGBunch,
@@ -622,6 +623,7 @@ __all__ = [
     "new_scale_color",
     "new_scale_colour",
     "new_scale_fill",
+    "palettes",
     "position_dodge",
     "position_dodge2",
     "position_fill",

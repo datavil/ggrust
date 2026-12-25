@@ -7,6 +7,7 @@ All notable changes to ggrust. Each version is also a [GitHub Release](https://g
 ### Added
 
 - `PlotSpec.with_layer(layer, *, mapping=None, **params)` returns a copy of the plot with a layer changed, picked by index (`with_layer(0, size=8)`) or by geom name (`with_layer("point", alpha=0.4)`, every matching layer). Options replace the layer's (None removes one); `mapping=aes(...)` merges into the layer's mapping. The original plot and plots built from it are not changed. ggrust-only.
+- `palettes(n=None)` lists every named palette the color and fill scales accept (ColorBrewer, viridis, ggsci and dusk) as a polars DataFrame: scale, name, kind (qualitative, sequential or diverging), number of colors, and the hex colors the scale gives to `n` categories. ggrust-only.
 
 ### Fixed
 

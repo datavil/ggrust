@@ -82,18 +82,17 @@ impl BrewerScheme {
 
 /// Find a scheme by its exact name (`Blues`, `RdBu`, `Set2`, ...).
 pub fn scheme_by_name(name: &str) -> Option<&'static BrewerScheme> {
-    [SEQUENTIAL, DIVERGING, QUALITATIVE]
-        .into_iter()
-        .flatten()
-        .find(|scheme| scheme.name == name)
+    all_schemes().find(|scheme| scheme.name == name)
+}
+
+/// Every scheme: sequential, diverging, then qualitative.
+pub fn all_schemes() -> impl Iterator<Item = &'static BrewerScheme> {
+    [SEQUENTIAL, DIVERGING, QUALITATIVE].into_iter().flatten()
 }
 
 /// Every scheme name, for suggestions.
 pub fn all_scheme_names() -> impl Iterator<Item = &'static str> {
-    [SEQUENTIAL, DIVERGING, QUALITATIVE]
-        .into_iter()
-        .flatten()
-        .map(|scheme| scheme.name)
+    all_schemes().map(|scheme| scheme.name)
 }
 
 /// Every scheme name of a family, for error messages.

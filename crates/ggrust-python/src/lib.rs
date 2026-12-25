@@ -502,6 +502,44 @@ mod _ggrust {
         Ok((outline.x, outline.y, outline.path))
     }
 
+    /// Every named color palette, with the colors its scale gives to `count`
+    /// categories: `(scale, palette, kind, size, colors)`, the colors as `#rrggbb`.
+    #[pyfunction]
+    #[pyo3(signature = (count=None))]
+    #[allow(clippy::type_complexity)]
+    fn palettes(
+        python: Python<'_>,
+        count: Option<usize>,
+    ) -> Vec<(
+        &'static str,
+        &'static str,
+        &'static str,
+        Option<usize>,
+        Vec<String>,
+    )> {
+        use ggrust_core::scale::style::{PaletteType, named_palettes};
+        python.detach(|| {
+            named_palettes(count)
+                .into_iter()
+                .map(|palette| {
+                    let kind = match palette.kind {
+                        PaletteType::Sequential => "sequential",
+                        PaletteType::Diverging => "diverging",
+                        PaletteType::Qualitative => "qualitative",
+                    };
+                    let colors = palette
+                        .colors
+                        .iter()
+                        .map(|color| {
+                            format!("#{:02x}{:02x}{:02x}", color.red, color.green, color.blue)
+                        })
+                        .collect();
+                    (palette.scale, palette.name, kind, palette.size, colors)
+                })
+                .collect()
+        })
+    }
+
     /// scipy's `bw_method`: `"scott"`, `"silverman"` or a factor.
     fn bandwidth_method(
         bandwidth: &Bound<'_, PyAny>,

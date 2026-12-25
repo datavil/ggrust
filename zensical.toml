@@ -417,6 +417,9 @@ nav = [
     { "Kernel densities (scipy gaussian_kde)" = [
       "reference/api/kernel_density.md",
     ] },
+    { "Palette listing" = [
+      "reference/api/palettes.md",
+    ] },
     { "Side panels and marginal plots (ggside, ggmarginal)" = [
       "reference/api/geom_xsidetile.md",
       "reference/api/geom_ysidetile.md",

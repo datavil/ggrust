@@ -131,7 +131,8 @@ impl DuskPalette {
         Some(all[index])
     }
 
-    fn colors(self) -> &'static [Color] {
+    /// Its colors: the whole list, or the stops of the gradient.
+    pub fn colors(self) -> &'static [Color] {
         match self {
             Self::Distinct => &DISTINCT,
             Self::Rich => &RICH,
@@ -141,7 +142,8 @@ impl DuskPalette {
         }
     }
 
-    fn is_categorical(self) -> bool {
+    /// Whether it is a list of colors for categories, not a gradient.
+    pub fn is_categorical(self) -> bool {
         matches!(self, Self::Distinct | Self::Rich)
     }
 }

@@ -415,6 +415,11 @@ SECTIONS: dict[str, tuple[str, list[str]]] = {
         "``gaussian_kde``, to build density shapes outside a layer (not in lets-plot).",
         ["kernel_density"],
     ),
+    "Palette listing": (
+        "List the named palettes the color and fill scales accept, with their colors "
+        "(not in lets-plot).",
+        ["palettes"],
+    ),
     "Side panels and marginal plots (ggside, ggmarginal)": (
         "Layers in bands beside the panel that share one of its axes, such as heatmap "
         "annotation tracks and marginal densities (R package ggside; ``ggmarginal()`` "
